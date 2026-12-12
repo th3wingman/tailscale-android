@@ -684,6 +684,8 @@ fun PeerList(
   val searchTermStr by viewModel.searchTerm.collectAsState()
   val expandedPeer by viewModel.expandedMenuPeer.collectAsState()
   val netmap by viewModel.netmap.collectAsState()
+  val services by viewModel.services.collectAsState()
+  val magicDNSSuffix by viewModel.magicDNSSuffix.collectAsState()
   val showNoResults by remember {
     derivedStateOf { searchTermStr.isNotEmpty() && peerList.isEmpty() }
   }
@@ -816,8 +818,15 @@ fun PeerList(
         }
       }
 
+      // Services go after the pinned section (if any) and before the per-user device sections.
+      val servicesIndex =
+          peerList.indexOfFirst { !it.isFavorite }.let { if (it < 0) peerList.size else it }
+
       // Iterate over peer sets to display them
       peerList.forEachIndexed { idx, peerSet ->
+        if (idx == servicesIndex) {
+          servicesSection(services, magicDNSSuffix, viewModel, leadingDivider = idx != 0)
+        }
         if (idx != 0) {
           item(key = "user_divider_${peerSet.id}") { Lists.ItemDivider() }
         }
@@ -872,6 +881,9 @@ fun PeerList(
               },
           )
         }
+      }
+      if (servicesIndex == peerList.size) {
+        servicesSection(services, magicDNSSuffix, viewModel, leadingDivider = peerList.isNotEmpty())
       }
     }
   }

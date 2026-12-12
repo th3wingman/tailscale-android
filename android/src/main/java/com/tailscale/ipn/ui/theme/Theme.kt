@@ -22,11 +22,18 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import com.tailscale.ipn.ui.util.UiSettings
 
 @Composable
 fun AppTheme(useDarkTheme: Boolean = isSystemInDarkTheme(), content: @Composable() () -> Unit) {
@@ -62,7 +69,23 @@ fun AppTheme(useDarkTheme: Boolean = isSystemInDarkTheme(), content: @Composable
     )
   }
 
-  MaterialTheme(colorScheme = colors, typography = typography, content = content)
+  MaterialTheme(colorScheme = colors, typography = typography) { WithUserFontScale(content) }
+}
+
+// Applies the user's in-app text size (UiSettings.fontScale) on top of the system font scale.
+// Skipped in Compose previews, where there is no Application to read preferences from.
+@Composable
+private fun WithUserFontScale(content: @Composable () -> Unit) {
+  if (LocalInspectionMode.current) {
+    content()
+    return
+  }
+  val userScale by UiSettings.fontScale.collectAsState()
+  val density = LocalDensity.current
+  CompositionLocalProvider(
+      LocalDensity provides Density(density.density, density.fontScale * userScale),
+      content = content,
+  )
 }
 
 private val LightColors =

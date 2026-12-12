@@ -17,13 +17,18 @@ import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
 import com.tailscale.ipn.R
 import com.tailscale.ipn.mdm.MDMSettings
+import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Favorites
 import com.tailscale.ipn.ui.model.Ipn.State
+import com.tailscale.ipn.ui.model.ServiceDetails
 import com.tailscale.ipn.ui.model.Tailcfg
+import com.tailscale.ipn.ui.model.magicDNSSuffix
+import com.tailscale.ipn.ui.model.sortedServices
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.util.PeerCategorizer
 import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.TimeUtil
+import com.tailscale.ipn.ui.util.UiSettings
 import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.util.withPinnedSection
 import com.tailscale.ipn.util.TSLog
@@ -87,6 +92,14 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   // The current state of the IPN for determining view visibility
   val ipnState = Notifier.state
 
+  // Tailscale Services this node can access, sorted by name. Empty when the "Show services"
+  // setting is off.
+  private val _services = MutableStateFlow<List<ServiceDetails>>(emptyList())
+  val services: StateFlow<List<ServiceDetails>> = _services
+
+  // MagicDNS suffix of the current tailnet, used to build service hostnames.
+  val magicDNSSuffix: StateFlow<String?> = MutableStateFlow(null)
+
   private val favoritesManager = App.get().favoritesManager
   val favorites: StateFlow<Favorites?> = favoritesManager.favorites
   val isWritingFavorites: StateFlow<Boolean> = favoritesManager.writing
@@ -135,6 +148,10 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
 
   fun copyMagicDNSAddress(peer: Tailcfg.Node, clipboardManager: ClipboardManager) {
     clipboardManager.setText(AnnotatedString(peer.magicDNSAddress ?: ""))
+  }
+
+  fun copyText(text: String, clipboardManager: ClipboardManager) {
+    clipboardManager.setText(AnnotatedString(text))
   }
 
   fun togglePin(peer: Tailcfg.Node) {
@@ -213,6 +230,26 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
           .collectLatest { (sets, favs) ->
             withContext(categorizerDispatcher) {
               _peers.value = sets.withPinnedSection(favs?.deviceIds.orEmpty())
+            }
+          }
+    }
+
+    // Services. Refetched on every netmap update, since services are delivered as self node
+    // capabilities in the netmap.
+    viewModelScope.launch {
+      combine(Notifier.netmap.filterNotNull(), UiSettings.showServices) { netmap, show ->
+            netmap to show
+          }
+          .collectLatest { (netmap, show) ->
+            magicDNSSuffix.set(netmap.magicDNSSuffix())
+            if (!show) {
+              _services.value = emptyList()
+              return@collectLatest
+            }
+            Client(viewModelScope).services { result ->
+              result
+                  .onSuccess { _services.value = it.sortedServices() }
+                  .onFailure { TSLog.e(TAG, "Failed to fetch services: $it") }
             }
           }
     }

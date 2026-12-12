@@ -8,12 +8,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,9 +43,11 @@ import com.tailscale.ipn.ui.dataSource.SettingsDataSource
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.theme.link
+import com.tailscale.ipn.ui.theme.listItem
 import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.util.AppVersion
 import com.tailscale.ipn.ui.util.Lists
+import com.tailscale.ipn.ui.util.UiSettings
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.ui.viewModel.SettingsNav
@@ -72,6 +77,8 @@ fun SettingsView(
   val isVPNPrepared by appViewModel.vpnPrepared.collectAsStateWithLifecycle()
   val showTailnetLock by MDMSettings.manageTailnetLock.flow.collectAsStateWithLifecycle()
   val useTailscaleSubnets by MDMSettings.useTailscaleSubnets.flow.collectAsStateWithLifecycle()
+  val showServices by UiSettings.showServices.collectAsStateWithLifecycle()
+  val fontScale by UiSettings.fontScale.collectAsStateWithLifecycle()
 
   var showDisableLoggingDialog by remember { mutableStateOf(false) }
 
@@ -90,12 +97,16 @@ fun SettingsView(
               isMDMConfigured = MDMSettings.isMDMConfigured,
               isDebugBuild = BuildConfig.DEBUG,
               appVersion = AppVersion.Short(),
+              showServices = showServices,
+              fontScale = fontScale,
           ),
       nav = settingsNav,
       isTv = isAndroidTV(),
       toggleIsClientRemoteLoggingEnabled = settingsViewModel::toggleIsClientRemoteLoggingEnabled,
       showDisableLoggingDialog = { showDisableLoggingDialog = true },
       openAdmin = { handler.openUri(Links.ADMIN_URL) },
+      setShowServices = UiSettings::setShowServices,
+      setFontScale = UiSettings::setFontScale,
   )
 
   if (showDisableLoggingDialog) {
@@ -158,7 +169,37 @@ private data class SettingsUIState(
     val isMDMConfigured: Boolean,
     val isDebugBuild: Boolean,
     val appVersion: String,
+    val showServices: Boolean,
+    val fontScale: Float,
 )
+
+// Text size slider. The new scale is applied when the drag ends, so the screen does not
+// re-layout under the user's finger while dragging.
+@Composable
+private fun TextSizeSlider(fontScale: Float, setFontScale: (Float) -> Unit) {
+  var sliderValue by remember(fontScale) { mutableFloatStateOf(fontScale) }
+  ListItem(
+      colors = MaterialTheme.colorScheme.listItem,
+      headlineContent = {
+        Text(stringResource(R.string.text_size), style = MaterialTheme.typography.bodyMedium)
+      },
+      supportingContent = {
+        Slider(
+            value = sliderValue,
+            onValueChange = { sliderValue = it },
+            onValueChangeFinished = { setFontScale(sliderValue) },
+            valueRange = UiSettings.MIN_FONT_SCALE..UiSettings.MAX_FONT_SCALE,
+            steps = UiSettings.FONT_SCALE_STEPS,
+        )
+      },
+      trailingContent = {
+        Text(
+            stringResource(R.string.text_size_percent, Math.round(sliderValue * 100)),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+      },
+  )
+}
 
 @Composable
 private fun SettingsScreen(
@@ -168,6 +209,8 @@ private fun SettingsScreen(
     toggleIsClientRemoteLoggingEnabled: () -> Unit,
     showDisableLoggingDialog: () -> Unit,
     openAdmin: () -> Unit,
+    setShowServices: (Boolean) -> Unit,
+    setFontScale: (Float) -> Unit,
 ) {
   Scaffold(
       topBar = {
@@ -261,6 +304,17 @@ private fun SettingsScreen(
       }
 
       Lists.SectionDivider()
+      Lists.MutedHeader(text = stringResource(R.string.display))
+      TextSizeSlider(fontScale = state.fontScale, setFontScale = setFontScale)
+      Lists.ItemDivider()
+      ListItemSwitch(
+          R.string.show_services,
+          subtitle = stringResource(R.string.show_services_subtitle),
+          isOn = state.showServices,
+          onToggle = setShowServices,
+      )
+
+      Lists.SectionDivider()
       ListItemText(R.string.bug_report, onClick = nav.onNavigateToBugReport)
 
       Lists.ItemDivider()
@@ -299,6 +353,8 @@ private fun SettingsPreview() {
                 isMDMConfigured = true,
                 isDebugBuild = true,
                 appVersion = "1.104.0",
+                showServices = true,
+                fontScale = 1.2f,
             ),
         nav =
             SettingsNav(
@@ -319,6 +375,8 @@ private fun SettingsPreview() {
         toggleIsClientRemoteLoggingEnabled = {},
         showDisableLoggingDialog = {},
         openAdmin = {},
+        setShowServices = {},
+        setFontScale = {},
     )
   }
 }

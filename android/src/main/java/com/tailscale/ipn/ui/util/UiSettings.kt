@@ -15,6 +15,8 @@ object UiSettings {
   private const val PREFS_NAME = "ui_settings"
   private const val KEY_SHOW_SERVICES = "showServices"
   private const val KEY_FONT_SCALE = "fontScale"
+  private const val KEY_SSH_USER_PREFIX = "sshUser:"
+  private const val KEY_SSH_USER_LAST = "sshUserLast"
 
   const val DEFAULT_FONT_SCALE = 1.0f
   const val MIN_FONT_SCALE = 0.8f
@@ -46,6 +48,18 @@ object UiSettings {
     val clamped = clampFontScale(scale)
     _fontScale.value = clamped
     prefs.edit().putFloat(KEY_FONT_SCALE, clamped).apply()
+  }
+
+  // User name last used to SSH to host, falling back to the last one used for any host.
+  fun sshUser(host: String): String =
+      prefs.getString(KEY_SSH_USER_PREFIX + host, null) ?: prefs.getString(KEY_SSH_USER_LAST, "")!!
+
+  fun setSshUser(host: String, user: String) {
+    prefs
+        .edit()
+        .putString(KEY_SSH_USER_PREFIX + host, user)
+        .putString(KEY_SSH_USER_LAST, user)
+        .apply()
   }
 
   fun clampFontScale(scale: Float): Float =

@@ -65,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -110,8 +111,11 @@ import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.LoadingIndicator
 import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.PeerSet.Companion.FAVORITES_ID
+import com.tailscale.ipn.ui.util.httpURL
 import com.tailscale.ipn.ui.util.itemsWithDividers
+import com.tailscale.ipn.ui.util.openExternalUri
 import com.tailscale.ipn.ui.util.set
+import com.tailscale.ipn.ui.util.sshTarget
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
 import com.tailscale.ipn.ui.viewModel.MainViewModel
@@ -686,6 +690,7 @@ fun PeerList(
   val netmap by viewModel.netmap.collectAsState()
   val services by viewModel.services.collectAsState()
   val magicDNSSuffix by viewModel.magicDNSSuffix.collectAsState()
+  val sshRequest by viewModel.sshRequest.collectAsState()
   val showNoResults by remember {
     derivedStateOf { searchTermStr.isNotEmpty() && peerList.isEmpty() }
   }
@@ -739,6 +744,8 @@ fun PeerList(
       )
     }
   }
+
+  sshRequest?.let { SshUserDialog(target = it, onDismiss = viewModel::dismissSsh) }
 
   Column(modifier = Modifier.fillMaxSize()) {
     if (enableSearch && FeatureFlags.isEnabled("enable_new_search")) {
@@ -896,6 +903,7 @@ fun DeviceDropdownMenu(
     netmap: Netmap.NetworkMap?,
 ) {
   val localClipboardManager = LocalClipboardManager.current
+  val context = LocalContext.current
   val favorites by viewModel.favorites.collectAsState()
   val isFavorite = favorites?.isFavoriteDevice(peer.StableID) == true
 
@@ -905,6 +913,30 @@ fun DeviceDropdownMenu(
   ) {
     netmap?.let { netMap ->
       if (!peer.isSelfNode(netMap)) {
+        peer.httpURL()?.let { url ->
+          DropdownMenuItem(
+              leadingIcon = {
+                Icon(painter = painterResource(R.drawable.link), contentDescription = null)
+              },
+              text = { Text(text = stringResource(R.string.open_in_browser)) },
+              onClick = {
+                viewModel.hidePeerDropdownMenu()
+                openExternalUri(context, url)
+              },
+          )
+        }
+        peer.sshTarget()?.let { target ->
+          DropdownMenuItem(
+              leadingIcon = {
+                Icon(painter = painterResource(R.drawable.computer), contentDescription = null)
+              },
+              text = { Text(text = stringResource(R.string.open_ssh_session)) },
+              onClick = {
+                viewModel.hidePeerDropdownMenu()
+                viewModel.requestSsh(target)
+              },
+          )
+        }
         DropdownMenuItem(
             leadingIcon = {
               Icon(

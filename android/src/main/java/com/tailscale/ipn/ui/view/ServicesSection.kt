@@ -27,7 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +38,8 @@ import com.tailscale.ipn.ui.theme.listItem
 import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.itemsWithDividers
+import com.tailscale.ipn.ui.util.openExternalUri
+import com.tailscale.ipn.ui.util.sshTarget
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 
 // Adds a "Services" section listing the Tailscale Services this node can access.
@@ -142,9 +144,10 @@ private fun ServiceDropdownMenu(
     viewModel: MainViewModel,
     onDismiss: () -> Unit,
 ) {
-  val uriHandler = LocalUriHandler.current
+  val context = LocalContext.current
   val clipboardManager = LocalClipboardManager.current
   val url = service.httpURL(magicDNSSuffix)
+  val sshTarget = service.sshTarget(magicDNSSuffix)
   val hostname = service.hostname(magicDNSSuffix)
   val address = service.primaryIPv4Address ?: service.primaryAddress
 
@@ -157,7 +160,19 @@ private fun ServiceDropdownMenu(
           text = { Text(text = stringResource(R.string.open_in_browser)) },
           onClick = {
             onDismiss()
-            uriHandler.openUri(it)
+            openExternalUri(context, it)
+          },
+      )
+    }
+    sshTarget?.let {
+      DropdownMenuItem(
+          leadingIcon = {
+            Icon(painter = painterResource(R.drawable.computer), contentDescription = null)
+          },
+          text = { Text(text = stringResource(R.string.open_ssh_session)) },
+          onClick = {
+            onDismiss()
+            viewModel.requestSsh(it)
           },
       )
     }

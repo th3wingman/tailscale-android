@@ -27,6 +27,7 @@ import com.tailscale.ipn.ui.model.sortedServices
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.ui.util.PeerCategorizer
 import com.tailscale.ipn.ui.util.PeerSet
+import com.tailscale.ipn.ui.util.SshTarget
 import com.tailscale.ipn.ui.util.TimeUtil
 import com.tailscale.ipn.ui.util.UiSettings
 import com.tailscale.ipn.ui.util.set
@@ -99,6 +100,17 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
 
   // MagicDNS suffix of the current tailnet, used to build service hostnames.
   val magicDNSSuffix: StateFlow<String?> = MutableStateFlow(null)
+
+  // Host the user asked to open in their SSH client; non-null while the user name prompt shows.
+  val sshRequest: StateFlow<SshTarget?> = MutableStateFlow(null)
+
+  fun requestSsh(target: SshTarget) {
+    sshRequest.set(target)
+  }
+
+  fun dismissSsh() {
+    sshRequest.set(null)
+  }
 
   private val favoritesManager = App.get().favoritesManager
   val favorites: StateFlow<Favorites?> = favoritesManager.favorites

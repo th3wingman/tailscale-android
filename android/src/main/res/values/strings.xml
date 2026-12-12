@@ -421,6 +421,7 @@
     <string name="copy_service_ip_address">Copy IP address</string>
     <string name="open_ssh_session">Open SSH session</string>
     <string name="ssh_user_name">User name</string>
+    <string name="open_herdr">Open Herdr</string>
     <string name="no_app_to_open_link">No installed app can open %1$s:// links</string>
     <!-- App shortcuts (launcher long-press, Tasker, Samsung Modes &amp; Routines) -->
     <string name="shortcut_connect_short">Connect</string>

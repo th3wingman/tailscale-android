@@ -36,6 +36,14 @@ data class SshTarget(
 
 private const val TAG = "ExternalLinks"
 
+// Herdr (https://herdr.dev) connects to herdr-core on a machine over SSH. Its Android app only
+// exposes a launcher entry, so we can open it but not pass it a host.
+const val HERDR_PACKAGE = "dev.herdr.app"
+
+// Launch intent for the Herdr app, or null if it is not installed.
+fun herdrLaunchIntent(context: Context): Intent? =
+    context.packageManager.getLaunchIntentForPackage(HERDR_PACKAGE)
+
 // Opens uri in whichever app handles it (Android shows its chooser if there are several).
 // Shows a toast instead of crashing when no installed app can handle the link.
 fun openExternalUri(context: Context, uri: String) {

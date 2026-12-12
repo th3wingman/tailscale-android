@@ -37,6 +37,7 @@ import com.tailscale.ipn.ui.model.ServiceDetails
 import com.tailscale.ipn.ui.theme.listItem
 import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.util.Lists
+import com.tailscale.ipn.ui.util.herdrLaunchIntent
 import com.tailscale.ipn.ui.util.itemsWithDividers
 import com.tailscale.ipn.ui.util.openExternalUri
 import com.tailscale.ipn.ui.util.sshTarget
@@ -137,6 +138,23 @@ private fun ServiceListItem(
   )
 }
 
+// "Open Herdr" menu item, shown only when the Herdr app is installed.
+@Composable
+fun OpenHerdrMenuItem(onDismiss: () -> Unit) {
+  val context = LocalContext.current
+  val intent = remember { herdrLaunchIntent(context) } ?: return
+  DropdownMenuItem(
+      leadingIcon = {
+        Icon(painter = painterResource(R.drawable.arrow_right_alt_24px), contentDescription = null)
+      },
+      text = { Text(text = stringResource(R.string.open_herdr)) },
+      onClick = {
+        onDismiss()
+        context.startActivity(intent)
+      },
+  )
+}
+
 @Composable
 private fun ServiceDropdownMenu(
     service: ServiceDetails,
@@ -175,6 +193,7 @@ private fun ServiceDropdownMenu(
             viewModel.requestSsh(it)
           },
       )
+      OpenHerdrMenuItem(onDismiss)
     }
     hostname?.let {
       DropdownMenuItem(

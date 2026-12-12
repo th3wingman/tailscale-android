@@ -936,6 +936,7 @@ fun DeviceDropdownMenu(
                 viewModel.requestSsh(target)
               },
           )
+          OpenHerdrMenuItem(viewModel::hidePeerDropdownMenu)
         }
         DropdownMenuItem(
             leadingIcon = {

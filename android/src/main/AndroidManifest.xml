@@ -30,19 +30,19 @@
         android:required="false" />
 
     <application
-        android:name=".App"
+        android:name="com.tailscale.ipn.App"
         android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"
-        android:label="Tailscale"
+        android:label="@string/app_name"
         android:requestLegacyExternalStorage="true"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.App.SplashScreen">
         <activity
-            android:name="MainActivity"
+            android:name="com.tailscale.ipn.MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:label="@string/app_name"
@@ -61,7 +61,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="tailscale" android:host="navigate" />
+                <data android:scheme="${deepLinkScheme}" android:host="navigate" />
             </intent-filter>
             <!-- Static app shortcuts must be attached to the LAUNCHER activity. -->
             <meta-data
@@ -76,20 +76,20 @@
             reliably wakes a stopped app so connect can start the foreground VPN service.
         -->
         <activity
-            android:name="AutomationActivity"
+            android:name="com.tailscale.ipn.AutomationActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
-                <action android:name="com.tailscale.ipn.CONNECT_VPN" />
-                <action android:name="com.tailscale.ipn.DISCONNECT_VPN" />
+                <action android:name="${applicationId}.CONNECT_VPN" />
+                <action android:name="${applicationId}.DISCONNECT_VPN" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
         <activity
-            android:name="ShareActivity"
+            android:name="com.tailscale.ipn.ShareActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:label="@string/app_name"
@@ -123,21 +123,21 @@
         </activity>
 
         <receiver
-            android:name="IPNReceiver"
+            android:name="com.tailscale.ipn.IPNReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.tailscale.ipn.CONNECT_VPN" />
-                <action android:name="com.tailscale.ipn.DISCONNECT_VPN" />
-                <action android:name="com.tailscale.ipn.USE_EXIT_NODE" />
+                <action android:name="${applicationId}.CONNECT_VPN" />
+                <action android:name="${applicationId}.DISCONNECT_VPN" />
+                <action android:name="${applicationId}.USE_EXIT_NODE" />
             </intent-filter>
         </receiver>
 
         <receiver
-            android:name=".InlineShareActionReceiver"
+            android:name="com.tailscale.ipn.InlineShareActionReceiver"
             android:exported="false" />
 
         <receiver
-            android:name=".MDMSettingsChangedReceiver"
+            android:name="com.tailscale.ipn.mdm.MDMSettingsChangedReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.APPLICATION_RESTRICTIONS_CHANGED" />
@@ -145,7 +145,7 @@
         </receiver>
 
         <service
-            android:name=".IPNService"
+            android:name="com.tailscale.ipn.IPNService"
             android:exported="false"
             android:foregroundServiceType="systemExempted"
             android:permission="android.permission.BIND_VPN_SERVICE">
@@ -158,10 +158,10 @@
             android:foregroundServiceType="systemExempted"
             tools:node="merge" />
         <service
-            android:name=".QuickToggleService"
+            android:name="com.tailscale.ipn.QuickToggleService"
             android:exported="true"
             android:icon="@drawable/ic_tile"
-            android:label="@string/tile_name"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

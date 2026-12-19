@@ -4,8 +4,6 @@
 package com.tailscale.ipn.ui.view
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,10 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,11 +53,14 @@ fun PeerDetailsView(
     onNavigateBack: () -> Unit,
     nodeId: String,
     dataSource: PeerDetailsDataSource,
-    pingViewModel: PingViewModel = viewModel(),
 ) {
+  val pingViewModel: PingViewModel = viewModel(key = "peer-ping-$nodeId")
   val factory =
-      remember(dataSource) { PeerDetailsViewModelFactory(nodeId, pingViewModel, dataSource) }
-  val peerDetailsViewModel: PeerDetailsViewModel = viewModel(factory = factory)
+      remember(dataSource, nodeId, pingViewModel) {
+        PeerDetailsViewModelFactory(nodeId, pingViewModel, dataSource)
+      }
+  val peerDetailsViewModel: PeerDetailsViewModel =
+      viewModel(key = "peer-details-$nodeId", factory = factory)
 
   val isPinging by peerDetailsViewModel.isPinging.collectAsStateWithLifecycle()
   val favorites by peerDetailsViewModel.favorites.collectAsStateWithLifecycle()
@@ -99,32 +98,6 @@ fun PeerDetailsView(
       PingView(model = peerDetailsViewModel.pingViewModel)
     }
   }
-}
-
-@Composable
-private fun AddressRow(address: String, type: String, isTv: Boolean) {
-  val localClipboardManager = LocalClipboardManager.current
-
-  // Android TV doesn't have a clipboard, nor any way to use the values, so visible only.
-  val modifier =
-      if (isTv) {
-        Modifier.focusable(false)
-      } else {
-        Modifier.clickable { localClipboardManager.setText(AnnotatedString(address)) }
-      }
-
-  ListItem(
-      modifier = modifier,
-      colors = MaterialTheme.colorScheme.listItem,
-      headlineContent = { Text(text = address) },
-      supportingContent = { Text(text = type) },
-      trailingContent = {
-        // TODO: there is some overlap with other uses of clipboard, DRY
-        if (!isTv) {
-          Icon(painter = painterResource(id = R.drawable.clipboard), null)
-        }
-      },
-  )
 }
 
 @Composable
@@ -187,7 +160,7 @@ private fun PeerDetailsScreen(
               IconButton(onClick = startPing) {
                 Icon(
                     painter = painterResource(R.drawable.sensors_24),
-                    contentDescription = "Ping device",
+                    contentDescription = stringResource(R.string.ping),
                 )
               }
 
@@ -208,17 +181,20 @@ private fun PeerDetailsScreen(
     LazyColumn(
         modifier = Modifier.padding(innerPadding),
     ) {
-      item(key = "tailscaleAddresses") {
-        Lists.MutedHeader(stringResource(R.string.tailscale_addresses))
-      }
-
-      itemsWithDividers(state.node.displayAddresses, key = { it.address }) { display ->
-        AddressRow(address = display.address, type = display.typeString, isTv = isTv)
+      item(key = "peerRichInfo") {
+        PeerRichInfo(
+            peer = state.node,
+            isTv = isTv,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
       }
 
       item(key = "infoDivider") { Lists.SectionDivider() }
 
-      itemsWithDividers(state.node.info, key = { "info_${it.titleRes}" }) { info ->
+      itemsWithDividers(
+          state.node.info.filterNot { it.titleRes == R.string.os },
+          key = { "info_${it.titleRes}" },
+      ) { info ->
         ValueRow(title = stringResource(id = info.titleRes), value = info.value.getString())
       }
     }

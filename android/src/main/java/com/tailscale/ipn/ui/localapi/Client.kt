@@ -18,11 +18,15 @@ import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.util.InputStreamAdapter
 import com.tailscale.ipn.util.TSLog
 import java.nio.charset.Charset
+import kotlin.coroutines.resume
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -416,3 +420,33 @@ class FileParts(private val parts: List<FilePart>) : libtailscale.FileParts {
     return parts.size
   }
 }
+
+suspend fun Client.awaitStatus(): Result<IpnState.Status> =
+    try {
+      withTimeout(5_000) {
+        suspendCancellableCoroutine { continuation ->
+          status { result ->
+            if (continuation.isActive) {
+              continuation.resume(result)
+            }
+          }
+        }
+      }
+    } catch (e: TimeoutCancellationException) {
+      Result.failure(e)
+    }
+
+suspend fun Client.awaitPing(peer: Tailcfg.Node): Result<IpnState.PingResult> =
+    try {
+      withTimeout(3_000) {
+        suspendCancellableCoroutine { continuation ->
+          ping(peer) { result ->
+            if (continuation.isActive) {
+              continuation.resume(result)
+            }
+          }
+        }
+      }
+    } catch (e: TimeoutCancellationException) {
+      Result.failure(e)
+    }

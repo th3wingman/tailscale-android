@@ -29,7 +29,6 @@ import com.tailscale.ipn.ui.util.PeerCategorizer
 import com.tailscale.ipn.ui.util.PeerSet
 import com.tailscale.ipn.ui.util.SshTarget
 import com.tailscale.ipn.ui.util.TimeUtil
-import com.tailscale.ipn.ui.util.UiSettings
 import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.util.withPinnedSection
 import com.tailscale.ipn.util.TSLog
@@ -39,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -93,8 +93,7 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
   // The current state of the IPN for determining view visibility
   val ipnState = Notifier.state
 
-  // Tailscale Services this node can access, sorted by name. Empty when the "Show services"
-  // setting is off.
+  // Tailscale Services this node can access, sorted by name.
   private val _services = MutableStateFlow<List<ServiceDetails>>(emptyList())
   val services: StateFlow<List<ServiceDetails>> = _services
 
@@ -249,21 +248,20 @@ class MainViewModel(private val appViewModel: AppViewModel) : IpnViewModel() {
     // Services. Refetched on every netmap update, since services are delivered as self node
     // capabilities in the netmap.
     viewModelScope.launch {
-      combine(Notifier.netmap.filterNotNull(), UiSettings.showServices) { netmap, show ->
-            netmap to show
+      Notifier.netmap.collectLatest { netmap ->
+        magicDNSSuffix.set(netmap?.magicDNSSuffix())
+        _services.value = emptyList()
+        if (netmap == null) {
+          return@collectLatest
+        }
+        coroutineScope {
+          Client(this).services { result ->
+            result
+                .onSuccess { _services.value = it.sortedServices() }
+                .onFailure { TSLog.e(TAG, "Failed to fetch services: $it") }
           }
-          .collectLatest { (netmap, show) ->
-            magicDNSSuffix.set(netmap.magicDNSSuffix())
-            if (!show) {
-              _services.value = emptyList()
-              return@collectLatest
-            }
-            Client(viewModelScope).services { result ->
-              result
-                  .onSuccess { _services.value = it.sortedServices() }
-                  .onFailure { TSLog.e(TAG, "Failed to fetch services: $it") }
-            }
-          }
+        }
+      }
     }
 
     // Key expiry

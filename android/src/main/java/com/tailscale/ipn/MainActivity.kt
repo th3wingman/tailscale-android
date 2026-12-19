@@ -3,16 +3,12 @@
 
 package com.tailscale.ipn
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.RestrictionsManager
-import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
-import android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE
-import android.content.res.Configuration.SCREENLAYOUT_SIZE_MASK
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -166,18 +162,12 @@ class MainActivity : ComponentActivity() {
     Unit
   }
 
-  private fun Context.isLandscapeCapable(): Boolean {
-    return (resources.configuration.screenLayout and SCREENLAYOUT_SIZE_MASK) >=
-        SCREENLAYOUT_SIZE_LARGE
-  }
-
   // The loginQRCode is used to track whether or not we should be rendering a QR code
   // to the user.  This is used only on TV platforms with no browser in lieu of
   // simply opening the URL.  This should be consumed once it has been handled.
   private val loginQRCode: StateFlow<String?> = MutableStateFlow(null)
 
   @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-  @SuppressLint("SourceLockedOrientationActivity")
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
@@ -196,11 +186,6 @@ class MainActivity : ComponentActivity() {
             MDMSettings.authKey.flow.value.value != null
     ) {
       setIntroScreenViewed(true)
-    }
-    // (jonathan) TODO: Force the app to be portrait on small screens until we have
-    // proper landscape layout support
-    if (!isLandscapeCapable()) {
-      requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     }
     installSplashScreen()
     enableEdgeToEdge()
@@ -359,6 +344,30 @@ class MainActivity : ComponentActivity() {
                   ) + fadeOut(animationSpec = tween(500, easing = LinearOutSlowInEasing))
                 },
             ) {
+              val exitNodePickerNav =
+                  ExitNodePickerNav(
+                      onNavigateBackHome = {
+                        navController.popBackStack<MainRoute>(inclusive = false)
+                      },
+                      onNavigateBackToExitNodes = {
+                        if (!navController.popBackStack<ExitNodesRoute>(inclusive = false)) {
+                          navController.popBackStack<MainRoute>(inclusive = false)
+                        }
+                      },
+                      onNavigateToMullvad = { navController.navigate(MullvadRoute) },
+                      onNavigateToMullvadInfo = { navController.navigate(MullvadInfoRoute) },
+                      onNavigateBackToMullvad = {
+                        if (!navController.popBackStack<MullvadRoute>(inclusive = false)) {
+                          if (!navController.popBackStack<ExitNodesRoute>(inclusive = false)) {
+                            navController.popBackStack<MainRoute>(inclusive = false)
+                          }
+                        }
+                      },
+                      onNavigateToMullvadCountry = {
+                        navController.navigate(MullvadCountryRoute(it))
+                      },
+                      onNavigateToRunAsExitNode = { navController.navigate(RunExitNodeRoute) },
+                  )
               val mainViewNav =
                   MainViewNavigation(
                       onNavigateToSettings = { navController.navigate(SettingsRoute) },
@@ -367,10 +376,7 @@ class MainActivity : ComponentActivity() {
                       },
                       onNavigateToExitNodes = { navController.navigate(ExitNodesRoute) },
                       onNavigateToHealth = { navController.navigate(HealthRoute) },
-                      onNavigateToSearch = {
-                        viewModel.enableSearchAutoFocus()
-                        navController.navigate(SearchRoute)
-                      },
+                      exitNodePickerNav = exitNodePickerNav,
                   )
               val settingsNav =
                   SettingsNav(
@@ -386,20 +392,6 @@ class MainActivity : ComponentActivity() {
                       onNavigateToPermissions = { navController.navigate(PermissionsRoute) },
                       onBackToSettings = backTo<SettingsRoute>(),
                       onNavigateBackHome = backTo<MainRoute>(),
-                  )
-              val exitNodePickerNav =
-                  ExitNodePickerNav(
-                      onNavigateBackHome = {
-                        navController.popBackStack<MainRoute>(inclusive = false)
-                      },
-                      onNavigateBackToExitNodes = backTo<ExitNodesRoute>(),
-                      onNavigateToMullvad = { navController.navigate(MullvadRoute) },
-                      onNavigateToMullvadInfo = { navController.navigate(MullvadInfoRoute) },
-                      onNavigateBackToMullvad = backTo<MullvadRoute>(),
-                      onNavigateToMullvadCountry = {
-                        navController.navigate(MullvadCountryRoute(it))
-                      },
-                      onNavigateToRunAsExitNode = { navController.navigate(RunExitNodeRoute) },
                   )
               val userSwitcherNav =
                   UserSwitcherNav(

@@ -7,16 +7,18 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,10 +33,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.ServiceDetails
-import com.tailscale.ipn.ui.theme.listItem
 import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.util.itemsWithDividers
@@ -49,15 +51,18 @@ fun LazyListScope.servicesSection(
     magicDNSSuffix: String?,
     viewModel: MainViewModel,
     leadingDivider: Boolean,
+    showHeader: Boolean = true,
 ) {
   if (services.isEmpty()) return
   if (leadingDivider) {
     item(key = "services_divider") { Lists.ItemDivider() }
   }
-  if (isAndroidTV()) {
-    item(key = "services_header") { ServicesSectionHeader() }
-  } else {
-    stickyHeader(key = "services_header") { ServicesSectionHeader() }
+  if (showHeader) {
+    if (isAndroidTV()) {
+      item(key = "services_header") { ServicesSectionHeader() }
+    } else {
+      stickyHeader(key = "services_header") { ServicesSectionHeader() }
+    }
   }
   itemsWithDividers(services, key = { "service_${it.Name}" }) { service ->
     ServiceListItem(service, magicDNSSuffix, viewModel)
@@ -66,12 +71,14 @@ fun LazyListScope.servicesSection(
 
 @Composable
 private fun ServicesSectionHeader() {
-  Spacer(Modifier.height(16.dp).fillMaxSize().background(color = MaterialTheme.colorScheme.surface))
+  Spacer(
+      Modifier.height(12.dp).fillMaxWidth().background(color = MaterialTheme.colorScheme.surface)
+  )
   Lists.LargeTitle(
       stringResource(R.string.services),
-      bottomPadding = 8.dp,
+      bottomPadding = 6.dp,
       focusable = isAndroidTV(),
-      style = MaterialTheme.typography.titleLarge,
+      style = MaterialTheme.typography.titleMedium,
       fontWeight = FontWeight.SemiBold,
   )
 }
@@ -83,62 +90,65 @@ private fun ServiceListItem(
     viewModel: MainViewModel,
 ) {
   var menuExpanded by remember { mutableStateOf(false) }
-  val hostname = service.hostname(magicDNSSuffix)
   val ports = service.Ports.orEmpty().joinToString(", ")
   val types = service.actionTypes.joinToString(", ")
+  val secondary = listOfNotNull(service.primaryAddress, ports.ifEmpty { null }).joinToString(" · ")
 
-  ListItem(
+  Column(
       modifier =
-          Modifier.combinedClickable(
-              onClick = { menuExpanded = true },
-              onLongClick = { menuExpanded = true },
-          ),
-      colors = MaterialTheme.colorScheme.listItem,
-      headlineContent = {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(
-              painter = painterResource(R.drawable.globe),
-              contentDescription = null,
-              modifier = Modifier.size(16.dp),
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Text(text = service.label, style = MaterialTheme.typography.titleMedium)
-          if (menuExpanded) {
-            ServiceDropdownMenu(service, magicDNSSuffix, viewModel) { menuExpanded = false }
-          }
-        }
-      },
-      supportingContent = {
+          Modifier.fillMaxWidth()
+              .defaultMinSize(minHeight = 56.dp)
+              .combinedClickable(
+                  onClick = { menuExpanded = true },
+                  onLongClick = { menuExpanded = true },
+              )
+              .padding(horizontal = 16.dp, vertical = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Icon(
+          painter = painterResource(R.drawable.globe),
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Text(
+          text = service.label,
+          style = MaterialTheme.typography.titleMedium,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f),
+      )
+      if (types.isNotEmpty()) {
         Text(
-            text =
-                listOfNotNull(hostname ?: service.primaryAddress, ports.ifEmpty { null })
-                    .joinToString(" · "),
-            style =
-                MaterialTheme.typography.bodyMedium.copy(
-                    lineHeight = MaterialTheme.typography.titleMedium.lineHeight
-                ),
+            text = types,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
         )
-      },
-      trailingContent =
-          types
-              .ifEmpty { null }
-              ?.let {
-                {
-                  Text(
-                      text = it,
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-              },
-  )
+      }
+      if (menuExpanded) {
+        ServiceActionsDropdownMenu(service, magicDNSSuffix, viewModel) { menuExpanded = false }
+      }
+    }
+    if (secondary.isNotEmpty()) {
+      Text(
+          text = secondary,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(start = 24.dp),
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
 }
 
 @Composable
-private fun ServiceDropdownMenu(
+fun ServiceActionsDropdownMenu(
     service: ServiceDetails,
     magicDNSSuffix: String?,
     viewModel: MainViewModel,

@@ -128,7 +128,7 @@ fun ExitNodePickerView(
 }
 
 @Composable
-private fun MullvadItem(
+fun MullvadItem(
     onNavigateToMullvad: () -> Unit,
     count: Int,
     selected: Boolean,
@@ -158,7 +158,7 @@ private fun MullvadItem(
 }
 
 @Composable
-private fun MullvadInfoItem(onNavigateToMullvadInfo: () -> Unit) {
+fun MullvadInfoItem(onNavigateToMullvadInfo: () -> Unit) {
   Box {
     ListItem(
         modifier = Modifier.clickable { onNavigateToMullvadInfo() },
@@ -179,7 +179,7 @@ private fun MullvadInfoItem(onNavigateToMullvadInfo: () -> Unit) {
 }
 
 @Composable
-private fun RunAsExitNodeItem(
+fun RunAsExitNodeItem(
     onNavigateToRunAsExitNode: () -> Unit,
     isRunningExitNode: Boolean,
     anyActive: Boolean,

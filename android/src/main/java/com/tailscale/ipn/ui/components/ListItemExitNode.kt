@@ -13,10 +13,10 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.ExitNode
 import com.tailscale.ipn.ui.theme.disabledListItem
@@ -28,14 +28,16 @@ fun ListItemExitNode(
     node: ExitNode,
     forcedExitNodeId: String?,
     isRunningExitNode: Boolean,
-    setExitNode: (ExitNode) -> Unit,
+    setExitNode: (ExitNode) -> Unit = {},
+    onRowClick: (() -> Unit)? = null,
 ) {
-  val online by node.online.collectAsState()
+  val online by node.online.collectAsStateWithLifecycle()
   val enabled = online && !isRunningExitNode && forcedExitNodeId == null
+  val rowClick = onRowClick ?: { setExitNode(node) }
 
   Box {
     ListItem(
-        modifier = Modifier.clickable(enabled = enabled) { setExitNode(node) },
+        modifier = Modifier.clickable(enabled = onRowClick != null || enabled) { rowClick() },
         colors =
             if (online && !isRunningExitNode) MaterialTheme.colorScheme.listItem
             else MaterialTheme.colorScheme.disabledListItem,

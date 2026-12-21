@@ -36,9 +36,7 @@ fun NavHostController.exitNodePickerNav(): ExitNodePickerNav =
         onNavigateToMullvad = { navigate(MullvadRoute) },
         onNavigateToMullvadInfo = { navigate(MullvadInfoRoute) },
         onNavigateBackToMullvad =
-            backTo<MullvadRoute>(
-                fallback = backTo<ExitNodesRoute>(fallback = backTo<MainRoute>())
-            ),
+            backTo<MullvadRoute>(fallback = backTo<ExitNodesRoute>(fallback = backTo<MainRoute>())),
         onNavigateToMullvadCountry = { navigate(MullvadCountryRoute(it)) },
         onNavigateToRunAsExitNode = { navigate(RunExitNodeRoute) },
     )

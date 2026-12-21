@@ -29,6 +29,8 @@ android {
     targetSdk = providers.gradleProperty("androidApiLevel").get().toInt()
 
     applicationId = appId
+    // Match the preview's ARM64-only Go library, including native AndroidX dependencies.
+    if (compactPreview) ndk { abiFilters += "arm64-v8a" }
     versionCode = computeVersionCode()
     versionName = getVersionProperty("VERSION_LONG") + if (compactPreview) "-preview.1" else ""
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

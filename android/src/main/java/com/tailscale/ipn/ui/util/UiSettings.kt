@@ -5,6 +5,7 @@ package com.tailscale.ipn.ui.util
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import com.tailscale.ipn.UninitializedApp
 
 // Device-local SSH user names.
@@ -22,10 +23,9 @@ object UiSettings {
       prefs.getString(KEY_SSH_USER_PREFIX + host, null) ?: prefs.getString(KEY_SSH_USER_LAST, "")!!
 
   fun setSshUser(host: String, user: String) {
-    prefs
-        .edit()
-        .putString(KEY_SSH_USER_PREFIX + host, user)
-        .putString(KEY_SSH_USER_LAST, user)
-        .apply()
+    prefs.edit {
+      putString(KEY_SSH_USER_PREFIX + host, user)
+      putString(KEY_SSH_USER_LAST, user)
+    }
   }
 }

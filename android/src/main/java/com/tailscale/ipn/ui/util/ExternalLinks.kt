@@ -6,8 +6,8 @@ package com.tailscale.ipn.ui.util
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
+import androidx.core.net.toUri
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.ServiceDetails
 import com.tailscale.ipn.ui.model.Tailcfg
@@ -39,18 +39,19 @@ private const val TAG = "ExternalLinks"
 // Opens uri in whichever app handles it (Android shows its chooser if there are several).
 // Shows a toast instead of crashing when no installed app can handle the link.
 fun openExternalUri(context: Context, uri: String) {
+  val target = uri.toUri()
   val intent =
-      Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {
+      Intent(Intent.ACTION_VIEW, target).apply {
         addCategory(Intent.CATEGORY_BROWSABLE)
         if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       }
   try {
     context.startActivity(intent)
   } catch (e: ActivityNotFoundException) {
-    TSLog.w(TAG, "No app to open ${Uri.parse(uri).scheme} link: $e")
+    TSLog.w(TAG, "No app to open ${target.scheme} link: $e")
     Toast.makeText(
             context,
-            context.getString(R.string.no_app_to_open_link, Uri.parse(uri).scheme ?: ""),
+            context.getString(R.string.no_app_to_open_link, target.scheme ?: ""),
             Toast.LENGTH_LONG,
         )
         .show()

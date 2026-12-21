@@ -11,8 +11,8 @@ import androidx.compose.ui.Modifier
 fun TintedSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
-    enabled: Boolean = true,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
   Switch(
       checked = checked,

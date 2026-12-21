@@ -104,7 +104,6 @@
     <string name="os">OS</string>
     <string name="location">Location</string>
     <string name="key_expiry">Key expiry</string>
-    <string name="tailscale_addresses">Tailscale addresses</string>
     <string name="ipv4">IPv4</string>
     <string name="ipv6">IPv6</string>
     <string name="received">Received</string>
@@ -119,13 +118,12 @@
     <string name="peer_test_testing">Testing…</string>
     <string name="peer_test_summary">%1$s / %2$s / %3$s</string>
     <string name="peer_test_min_mean_max">min / mean / max</string>
-    <string name="peer_test_sample_count">%1$d samples</string>
+    <string name="peer_test_sample_count">Samples: %1$d</string>
     <string name="peer_test_variation">Variation %1$s</string>
-    <string name="peer_test_failed_count">%1$d failed</string>
+    <string name="peer_test_failed_count">Failed: %1$d</string>
     <string name="peer_test_no_replies_yet">No replies yet</string>
     <string name="peer_test_no_replies">No replies</string>
     <string name="peer_test_retry">Test again to retry</string>
-    <string name="refresh_to_measure">Refresh to measure</string>
     <string name="unavailable">Unavailable</string>
     <string name="unavailable_refresh_to_retry">Unavailable. Refresh to retry.</string>
 

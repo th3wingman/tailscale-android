@@ -53,8 +53,8 @@ fun PeerDetailsView(
     onNavigateBack: () -> Unit,
     nodeId: String,
     dataSource: PeerDetailsDataSource,
+    pingViewModel: PingViewModel = viewModel(key = "peer-ping-$nodeId"),
 ) {
-  val pingViewModel: PingViewModel = viewModel(key = "peer-ping-$nodeId")
   val factory =
       remember(dataSource, nodeId, pingViewModel) {
         PeerDetailsViewModelFactory(nodeId, pingViewModel, dataSource)
@@ -144,7 +144,7 @@ private fun PeerDetailsScreen(
                               .background(
                                   color = state.node.connectedColor(state.netmap),
                                   shape = RoundedCornerShape(percent = 50),
-                              )
+                              ),
                   )
 
                   Text(
@@ -169,7 +169,7 @@ private fun PeerDetailsScreen(
                     painterResource(if (state.isPinned) R.drawable.unpin_24 else R.drawable.pin_24),
                     contentDescription =
                         stringResource(
-                            if (state.isPinned) R.string.unpin_device else R.string.pin_device
+                            if (state.isPinned) R.string.unpin_device else R.string.pin_device,
                         ),
                 )
               }

@@ -77,6 +77,7 @@ import androidx.activity.compose.BackHandler
 import com.tailscale.ipn.jit.JitLink
 import com.tailscale.ipn.jit.JitReview
 import com.tailscale.ipn.jit.JitState
+import com.tailscale.ipn.jit.declineNoteError
 
 internal tailrec fun Context.findActivity(): Activity? =
     when (this) {
@@ -367,7 +368,7 @@ private fun ReviewDetail(modifier: Modifier, s: JitState, vpn: VpnInfo, r: JitRe
         // Actions come after the full request, inside the scroll; never pinned above unread content.
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           if (declining && r.canDecline) {
-            val error = noteError(note)
+            val error = declineNoteError(note)
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
@@ -483,13 +484,3 @@ private fun Field(label: String, value: String) {
     Text(value.ifBlank { "—" }, style = MaterialTheme.typography.bodyMedium)
   }
 }
-
-/** Contract v1.1: nonblank single line, 1-500 UTF-8 bytes, no control chars, no edge whitespace. */
-internal fun noteError(n: String): String? =
-    when {
-      n.isEmpty() -> "Required"
-      n != n.trim() -> "No leading or trailing spaces"
-      n.any { Character.isISOControl(it) } -> "Single line, no control characters"
-      n.toByteArray(Charsets.UTF_8).size > 500 -> "Too long (500 bytes max)"
-      else -> null
-    }

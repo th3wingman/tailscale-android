@@ -31,6 +31,16 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 
+/** Contract v1.1: nonblank single line, 1-500 UTF-8 bytes, no control chars, no edge whitespace. */
+internal fun declineNoteError(n: String): String? =
+    when {
+      n.isEmpty() -> "Required"
+      n != n.trim() -> "No leading or trailing spaces"
+      n.any { it.isISOControl() || it == '\u2028' || it == '\u2029' } -> "Single line, no control characters"
+      n.toByteArray(Charsets.UTF_8).size > 500 -> "Too long (500 bytes max)"
+      else -> null
+    }
+
 // One application-scoped owner; all state transitions run on Main. Neither active VPN profile
 // changes nor activity recreation select a new account or create another socket.
 object JitLink {
@@ -165,7 +175,13 @@ object JitLink {
     runCatching { JitKeys.clear() }
   }
 
-  fun unpair() = reset("Unpaired locally. Revoke the device in JIT settings.")
+  fun unpair() {
+    scope.launch {
+      // Never let a suspended restore reactivate a session after local deletion.
+      ready.await()
+      reset("Unpaired locally. Revoke the device in JIT settings.")
+    }
+  }
 
   fun pair(profileId: String, qr: String) {
     if (ui.value.busy || session != null) return
@@ -399,8 +415,7 @@ object JitLink {
   private fun act(activity: Activity, review: JitReview, action: DecisionAction, note: String) {
     val s = session ?: return
     if (ui.value.busy || ui.value.review != review || !action.allowed(review)) return
-    if (action == DecisionAction.DECLINE && (note.isBlank() || note != note.trim() || note.any(Char::isISOControl) ||
-        note.toByteArray().size > 500)) {
+    if (action == DecisionAction.DECLINE && declineNoteError(note) != null) {
       ui.value = ui.value.copy(message = "Enter a single-line decline reason (1–500 bytes, no padding).")
       return
     }

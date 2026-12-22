@@ -139,7 +139,11 @@ class Client(
       profile: IpnLocal.LoginProfile,
       responseHandler: (Result<String>) -> Unit = {},
   ) {
-    return delete(Endpoint.PROFILES + profile.ID, responseHandler = responseHandler)
+    val id = profile.ID
+    return delete<String>(Endpoint.PROFILES + id, responseHandler = { result ->
+      result.onSuccess { com.tailscale.ipn.jit.JitLink.profileRemoved(id) }
+      responseHandler(result)
+    })
   }
 
   fun switchProfile(

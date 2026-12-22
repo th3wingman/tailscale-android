@@ -122,6 +122,7 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.coil.network.okhttp)
   implementation(libs.zxing.core)
+  implementation("com.squareup.okhttp3:okhttp:4.12.0")
   implementation(libs.vico.compose)
   implementation(libs.vico.composeM3)
 

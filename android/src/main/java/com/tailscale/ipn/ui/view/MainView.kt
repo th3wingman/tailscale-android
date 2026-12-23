@@ -38,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Menu
@@ -127,6 +128,8 @@ import com.tailscale.ipn.ui.util.openExternalUri
 import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.util.sshTarget
 import com.tailscale.ipn.ui.util.withPinnedSection
+import com.tailscale.ipn.jit.JitLink
+import com.tailscale.ipn.ui.view.jit.JitApprovalsEntry
 import com.tailscale.ipn.ui.viewModel.AppViewModel
 import com.tailscale.ipn.ui.viewModel.ExitNodePickerNav
 import com.tailscale.ipn.ui.viewModel.IpnViewModel.NodeState
@@ -140,6 +143,7 @@ data class MainViewNavigation(
     val onNavigateToPeerDetails: (Tailcfg.Node) -> Unit,
     val onNavigateToExitNodes: () -> Unit,
     val onNavigateToHealth: () -> Unit,
+    val onNavigateToApprovals: () -> Unit = {},
     val exitNodePickerNav: ExitNodePickerNav,
 )
 
@@ -246,6 +250,10 @@ fun MainView(
                   }
                 },
             )
+          }
+
+          if (!useAdaptiveRunningPortal) {
+            JitApprovalsEntry(onClick = navigation.onNavigateToApprovals)
           }
 
           when (state) {
@@ -958,6 +966,7 @@ private fun RunningPortalView(
             onSelectScope = selectScope,
             onExitNodesClick = openExitNodes,
             onSettingsClick = openSettings,
+            onApprovalsClick = navigation.onNavigateToApprovals,
             onCollapseToggle = { onSidebarExpandedOverrideChange(!isSidebarExpanded) },
         )
         Box(
@@ -1082,6 +1091,7 @@ private fun RunningPortalView(
                     onSelectScope = selectScope,
                     onExitNodesClick = openExitNodes,
                     onSettingsClick = openSettings,
+                    onApprovalsClick = navigation.onNavigateToApprovals,
                 )
               }
             },
@@ -1120,6 +1130,7 @@ private fun RunningPortalView(
               onSelectScope = selectScope,
               onExitNodesClick = openExitNodes,
               onSettingsClick = openSettings,
+              onApprovalsClick = navigation.onNavigateToApprovals,
           )
           Box(
               modifier =
@@ -1156,6 +1167,7 @@ private fun PortalNavigationPane(
     onSelectScope: (PortalScope) -> Unit,
     onExitNodesClick: () -> Unit,
     onSettingsClick: () -> Unit,
+    onApprovalsClick: () -> Unit = {},
     onCollapseToggle: (() -> Unit)? = null,
 ) {
   Column(modifier = modifier.padding(vertical = 12.dp)) {
@@ -1228,6 +1240,19 @@ private fun PortalNavigationPane(
             expanded = expanded,
             iconRes = R.drawable.globe,
             onClick = { onSelectScope(PortalScope.Services) },
+        )
+      }
+      item(key = "portal_nav_approvals") {
+        val jit by JitLink.state.collectAsState()
+        PortalSidebarItem(
+            title = "Access approvals",
+            supportingText =
+                if (jit.approvalCount == 0) (if (jit.profileId == null) "Not paired" else "")
+                else jit.approvalCount.toString(),
+            selected = false,
+            expanded = expanded,
+            imageVector = Icons.Outlined.CheckCircle,
+            onClick = onApprovalsClick,
         )
       }
       if (showExitNodeDestination) {

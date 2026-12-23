@@ -53,6 +53,7 @@ import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -82,6 +83,11 @@ import com.tailscale.ipn.ui.util.DeepLinkNavigator
 import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.util.universalFit
 import com.tailscale.ipn.ui.view.HealthView
+import com.tailscale.ipn.ui.view.jit.ApprovalsView
+import com.tailscale.ipn.ui.view.jit.JitSettingsView
+import com.tailscale.ipn.jit.JitLink
+import com.tailscale.ipn.ui.navigation.ApprovalsRoute
+import com.tailscale.ipn.ui.navigation.JitSettingsRoute
 import com.tailscale.ipn.ui.view.IntroView
 import com.tailscale.ipn.ui.view.LoginQRView
 import com.tailscale.ipn.ui.view.MainView
@@ -132,6 +138,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
+    JitLink.handleIntent(intent)
     pendingDeepLink = deepLinkUri(intent)
 
     // grab app to make sure it initializes
@@ -279,6 +286,14 @@ class MainActivity : ComponentActivity() {
         }
       }
 
+      val jitOpenId by JitLink.state.collectAsState()
+      LaunchedEffect(jitOpenId.openId) {
+        if (jitOpenId.openId != null &&
+            navController.currentDestination?.hasRoute<ApprovalsRoute>() != true) {
+          navController.navigate(ApprovalsRoute) { launchSingleTop = true }
+        }
+      }
+
       AppTheme {
         Surface(color = MaterialTheme.colorScheme.inverseSurface) { // Background for the letterbox
           Surface(modifier = Modifier.universalFit()) { // Letterbox for AndroidTV
@@ -300,6 +315,7 @@ class MainActivity : ComponentActivity() {
                       },
                       onNavigateToExitNodes = { navController.navigate(ExitNodesRoute) },
                       onNavigateToHealth = { navController.navigate(HealthRoute) },
+                      onNavigateToApprovals = { navController.navigate(ApprovalsRoute) },
                       exitNodePickerNav = navController.exitNodePickerNav(),
                   )
 
@@ -318,6 +334,15 @@ class MainActivity : ComponentActivity() {
                     onNavigateBack = { navController.popBackStack() },
                     autoFocus = autoFocus,
                 )
+              }
+              composable<ApprovalsRoute> {
+                ApprovalsView(
+                    onBack = { navController.popBackStack() },
+                    onSettings = { navController.navigate(JitSettingsRoute) },
+                )
+              }
+              composable<JitSettingsRoute> {
+                JitSettingsView(onBack = { navController.popBackStack() })
               }
               composable<HealthRoute> {
                 val dataSource = remember { HealthDataSourceImpl() }
@@ -433,6 +458,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
+    JitLink.handleIntent(intent)
     if (intent.getBooleanExtra(START_AT_ROOT, false)) {
       if (this::navController.isInitialized) {
         val previousEntry = navController.previousBackStackEntry
@@ -510,6 +536,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    JitLink.onResume()
     val restrictionsManager =
         this.getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager
     lifecycleScope.launch(Dispatchers.IO) { MDMSettings.update(App.get(), restrictionsManager) }

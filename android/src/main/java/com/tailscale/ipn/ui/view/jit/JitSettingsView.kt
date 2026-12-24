@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,6 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.tailscale.ipn.jit.Alerts
 import com.tailscale.ipn.jit.JitLink
+import java.text.DateFormat
+import java.util.Date
+import java.time.Instant
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +72,7 @@ fun JitSettingsView(onBack: () -> Unit) {
   var pasted by remember { mutableStateOf("") }
   var unpairAsk by remember { mutableStateOf(false) }
   var notifMsg by remember { mutableStateOf<String?>(null) }
+  var showDiagnostics by remember(s.profileId, s.account, s.origin) { mutableStateOf(false) }
 
   val notif =
       rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -112,6 +114,11 @@ fun JitSettingsView(onBack: () -> Unit) {
       s.account?.let { Text("Account: $it") }
       if (s.profileId != null) {
         Text("Each approval or decline requires ${s.authPolicy.description}.")
+        s.expiresAt?.let { Text("Pairing expires: ${DateFormat.getDateTimeInstance().format(Date(it * 1000))}") }
+        Text(renewalLabel(s.expiresAt, Instant.now().epochSecond), style = MaterialTheme.typography.bodySmall)
+        s.renewalStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        Text("Renewal runs automatically near expiry, including with the VPN and approval notifications off.",
+            style = MaterialTheme.typography.bodySmall)
       }
       if (s.enabled && s.notificationsPaused) {
         Text(
@@ -120,6 +127,11 @@ fun JitSettingsView(onBack: () -> Unit) {
         )
       }
       (s.message ?: notifMsg)?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+      Text("Last synced: ${epochLabel(s.lastSyncAt)}", style = MaterialTheme.typography.bodySmall)
+      OutlinedButton(onClick = { showDiagnostics = !showDiagnostics }) {
+        Text(if (showDiagnostics) "Hide connection diagnostics" else "Connection diagnostics")
+      }
+      if (showDiagnostics) JitDiagnosticsPanel(s, Instant.now().epochSecond)
 
       HorizontalDivider()
       Text("Tailscale profile", style = MaterialTheme.typography.titleSmall)

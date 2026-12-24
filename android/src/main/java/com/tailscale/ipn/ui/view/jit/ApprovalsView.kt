@@ -9,14 +9,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -28,13 +26,11 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -46,9 +42,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material3.Tab
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.delay
+import java.time.Instant
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.OutlinedTextField
@@ -71,7 +77,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
 import com.tailscale.ipn.jit.JitLink
@@ -119,22 +124,67 @@ fun ApprovalsView(onBack: () -> Unit, onSettings: () -> Unit) {
   val reviewing = s.review != null || s.openId != null
   val wide = LocalConfiguration.current.screenWidthDp >= 720 && s.profileId != null
 
-  LaunchedEffect(Unit) { JitLink.refresh() }
-  BackHandler(enabled = reviewing) { JitLink.closeReview() }
+  var historyTab by remember(s.profileId, s.account, s.origin) { mutableStateOf(false) }
+  var pendingQuery by remember(s.profileId, s.account, s.origin) { mutableStateOf("") }
+  var pendingFilter by remember(s.profileId, s.account, s.origin) { mutableStateOf(PendingFilter.All) }
+  var historyQuery by remember(s.profileId, s.account, s.origin) { mutableStateOf("") }
+  var historyFilter by remember(s.profileId, s.account, s.origin) { mutableStateOf(HistoryFilter.All) }
+  var historyId by remember(s.profileId, s.account, s.origin) { mutableStateOf<String?>(null) }
+  val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+  val resumed = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+  val showHistory = historyTab && !reviewing && s.profileId != null
+  val historyVisible = showHistory && resumed
+  var now by remember { mutableLongStateOf(Instant.now().epochSecond) }
+  LaunchedEffect(resumed) {
+    while (resumed) {
+      now = Instant.now().epochSecond
+      delay(1_000)
+    }
+  }
+  LifecycleResumeEffect(s.profileId) {
+    if (s.profileId != null) JitLink.refresh()
+    onPauseOrDispose { }
+  }
+  DisposableEffect(historyVisible, s.profileId, s.account, s.origin) {
+    if (historyVisible) JitLink.historyVisible(true)
+    onDispose { if (historyVisible) JitLink.historyVisible(false) }
+  }
+  LaunchedEffect(historyVisible) {
+    if (!historyVisible) { historyId = null; historyQuery = "" }
+  }
+  val history = if (historyVisible) historyRows(s.history, historyQuery, historyFilter, now) else emptyList()
+  val historyEntry = history.firstOrNull { it.id == historyId }
+  val historyDetail = showHistory && historyEntry != null
+  BackHandler(enabled = reviewing || historyDetail) {
+    if (reviewing) JitLink.closeReview() else historyId = null
+  }
 
   Scaffold(
       topBar = {
         TopAppBar(
-            title = { Text(if (reviewing && !wide) "Review request" else "Access approvals") },
+            title = { Text(when {
+              reviewing && !wide -> "Review request"
+              historyDetail && !wide -> "History details"
+              else -> "Access approvals"
+            }) },
             navigationIcon = {
-              IconButton(onClick = { if (reviewing && !wide) JitLink.closeReview() else onBack() }) {
+              IconButton(onClick = {
+                when {
+                  reviewing && !wide -> JitLink.closeReview()
+                  historyDetail && !wide -> historyId = null
+                  else -> onBack()
+                }
+              }) {
                 Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
               }
             },
             actions = {
               if (!reviewing || wide) {
-                IconButton(onClick = { JitLink.refresh() }) {
-                  Icon(Icons.Outlined.Refresh, contentDescription = "Refresh")
+                IconButton(
+                    onClick = { if (showHistory) JitLink.refreshHistory() else JitLink.refresh() },
+                    enabled = s.profileId != null && !(if (showHistory) s.historyLoading else s.refreshing),
+                ) {
+                  Icon(Icons.Outlined.Refresh, contentDescription = if (showHistory) "Refresh history" else "Refresh pending requests")
                 }
                 IconButton(onClick = onSettings) {
                   Icon(Icons.Outlined.Settings, contentDescription = "Approval settings")
@@ -145,7 +195,10 @@ fun ApprovalsView(onBack: () -> Unit, onSettings: () -> Unit) {
       }
   ) { padding ->
     Column(Modifier.padding(padding).fillMaxSize()) {
-      if (s.busy) CircularProgressIndicator(Modifier.padding(8.dp).align(Alignment.CenterHorizontally))
+      if (s.busy || (if (showHistory) s.historyLoading else s.refreshing)) {
+        CircularProgressIndicator(Modifier.padding(8.dp).height(24.dp).width(24.dp)
+            .align(Alignment.CenterHorizontally).semantics { contentDescription = "Loading approvals" })
+      }
       s.message?.let {
         Text(
             it,
@@ -156,22 +209,57 @@ fun ApprovalsView(onBack: () -> Unit, onSettings: () -> Unit) {
             color = MaterialTheme.colorScheme.primary,
         )
       }
+      if (showHistory) {
+        Text(
+            "Paired account: ${visible(s.account?.takeIf { it.isNotBlank() } ?: "Unknown")}. " +
+                "History is independent of the active VPN profile.",
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+      }
+      if (historyDetail && !wide) SyncStatus(s, history = true)
+      if (s.profileId != null && (!reviewing || wide)) {
+        PrimaryTabRow(selectedTabIndex = if (showHistory) 1 else 0) {
+          Tab(selected = !showHistory, onClick = { historyTab = false; historyId = null }, text = { Text("Pending") })
+          Tab(selected = showHistory, onClick = { JitLink.closeReview(); historyTab = true }, text = { Text("History") })
+        }
+      }
       val review = s.review
-      when {
-        wide ->
-            Row(Modifier.fillMaxSize()) {
-              Column(Modifier.width(360.dp).fillMaxHeight()) { Inbox(s, vpn, onSettings, review?.id) }
-              VerticalDivider()
-              Box(Modifier.weight(1f).fillMaxHeight()) {
-                when {
-                  review != null -> ReviewDetail(Modifier.fillMaxSize(), s, vpn, review, activity)
-                  reviewing -> Loading(s)
-                  else -> Text("Select a request to review.", modifier = Modifier.padding(24.dp))
-                }
-              }
+      val listPane: @Composable ColumnScope.() -> Unit = {
+        PullToRefreshBox(
+            isRefreshing = if (showHistory) s.historyLoading else s.refreshing,
+            onRefresh = { if (s.profileId != null) {
+              if (showHistory) JitLink.refreshHistory() else JitLink.refresh()
+            } }, modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+          Column(Modifier.fillMaxSize()) {
+            if (showHistory) {
+              HistoryList(s, history, historyId, { historyId = it }, historyQuery, { historyQuery = it },
+                  historyFilter, { historyFilter = it }, now)
+            } else {
+              Inbox(s, vpn, onSettings, review?.id, pendingQuery, { pendingQuery = it },
+                  pendingFilter, { pendingFilter = it })
             }
-        reviewing -> if (review == null) Loading(s) else ReviewDetail(Modifier.weight(1f), s, vpn, review, activity)
-        else -> Inbox(s, vpn, onSettings, null)
+          }
+        }
+      }
+      when {
+        wide -> Row(Modifier.weight(1f).fillMaxWidth()) {
+          Column(Modifier.width(360.dp).fillMaxHeight(), content = listPane)
+          VerticalDivider()
+          Box(Modifier.weight(1f).fillMaxHeight()) {
+            when {
+              showHistory && historyEntry != null -> HistoryDetail(historyEntry, now)
+              showHistory -> Text("Select a history entry.", Modifier.padding(24.dp))
+              review != null -> ReviewDetail(Modifier.fillMaxSize(), s, vpn, review, activity, now)
+              reviewing -> Loading(s)
+              else -> Text("Select a request to review.", Modifier.padding(24.dp))
+            }
+          }
+        }
+        reviewing -> if (review == null) Loading(s) else ReviewDetail(Modifier.weight(1f), s, vpn, review, activity, now)
+        showHistory && historyEntry != null -> HistoryDetail(historyEntry, now, Modifier.weight(1f))
+        else -> listPane()
       }
     }
   }
@@ -195,7 +283,10 @@ private fun Loading(s: JitState) {
 }
 
 @Composable
-private fun ColumnScope.Inbox(s: JitState, vpn: VpnInfo, onSettings: () -> Unit, selectedId: String?) {
+private fun ColumnScope.Inbox(
+    s: JitState, vpn: VpnInfo, onSettings: () -> Unit, selectedId: String?,
+    query: String, onQuery: (String) -> Unit, filter: PendingFilter, onFilter: (PendingFilter) -> Unit,
+) {
   if (s.profileId == null) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
       Text("Pair this device with a Tailscale profile to approve access requests. Pairing needs the VPN on for that profile; approving afterwards does not.")
@@ -203,30 +294,27 @@ private fun ColumnScope.Inbox(s: JitState, vpn: VpnInfo, onSettings: () -> Unit,
     }
     return
   }
-  Text(
-      "${vpn.label(s.profileId) ?: "Paired profile"} · ${statusText(s)}",
-      style = MaterialTheme.typography.labelMedium,
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-  )
-  if (s.pending.isEmpty()) {
-    Text("No pending requests", modifier = Modifier.padding(16.dp))
-  } else {
-    LazyColumn(Modifier.weight(1f, fill = false)) {
-      items(s.pending, key = { it.id }) { r -> RequestCard(r, r.id == selectedId) }
+  val rows = s.pending.filter { pendingMatches(it, query, filter) }
+  LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+    item {
+      Text(
+          "${vpn.label(s.profileId) ?: "Paired profile"} · ${statusText(s)}",
+          style = MaterialTheme.typography.labelMedium,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+      )
+      ListFilters(query, onQuery, "Search pending requests", PendingFilter.entries, filter, onFilter) { it.label }
+      SyncStatus(s, history = false)
+      if (rows.isEmpty()) {
+        Text(when {
+          s.refreshing -> "Loading pending requests…"
+          s.syncError != null -> "Pending requests could not be refreshed. Retry when connected."
+          query.isNotBlank() || filter != PendingFilter.All -> "No pending requests match these filters."
+          else -> "No pending requests"
+        }, modifier = Modifier.padding(16.dp))
+      }
     }
+    items(rows, key = { it.id }) { r -> RequestCard(r, r.id == selectedId) }
   }
-  HistoryLink(s, vpn)
-}
-
-/** History and revoke live on the private JIT dashboard; no link is offered, guidance only. */
-@Composable
-private fun HistoryLink(s: JitState, vpn: VpnInfo) {
-  val tail = vpn.label(s.profileId)?.let { " ($it)" } ?: ""
-  Text(
-      "To view history or revoke access, connect to the paired tailnet$tail and open JIT → My requests.",
-      style = MaterialTheme.typography.bodySmall,
-      modifier = Modifier.padding(16.dp),
-  )
 }
 
 @Composable
@@ -280,8 +368,9 @@ private fun grantAnnotated(g: GrantLine) = buildAnnotatedString {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReviewDetail(modifier: Modifier, s: JitState, vpn: VpnInfo, r: JitReview, activity: Activity?) {
-  val canAct = !s.busy && !r.stale && activity != null
+private fun ReviewDetail(modifier: Modifier, s: JitState, vpn: VpnInfo, r: JitReview, activity: Activity?, now: Long) {
+  val expired = pendingExpired(r, now)
+  val canAct = !s.busy && !s.submitting && !r.stale && !expired && activity != null
   var declining by remember(r.id, r.digest) { mutableStateOf(false) }
   var cancelling by remember(r.id, r.digest) { mutableStateOf(false) }
   var note by remember(r.id, r.digest) { mutableStateOf("") }
@@ -297,9 +386,10 @@ private fun ReviewDetail(modifier: Modifier, s: JitState, vpn: VpnInfo, r: JitRe
           Modifier.verticalScroll(scroll).padding(horizontal = 12.dp, vertical = 8.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (r.stale) {
+        if (r.stale || expired) {
           Text(
-              "This request changed or was resolved, possibly on another device. Refresh before acting.",
+              if (expired) "This request expired or its deadline is unavailable. Refresh before acting."
+              else "This request changed or was resolved, possibly on another device. Refresh before acting.",
               color = MaterialTheme.colorScheme.error,
               modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
           )
@@ -377,7 +467,8 @@ private fun ReviewDetail(modifier: Modifier, s: JitState, vpn: VpnInfo, r: JitRe
                 supportingText = { if (note.isNotEmpty() && error != null) Text(error) },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
               Button(
                   onClick = { activity?.let { JitLink.decide(it, r, false, note) } },
                   enabled = canAct && error == null,
@@ -397,7 +488,8 @@ private fun ReviewDetail(modifier: Modifier, s: JitState, vpn: VpnInfo, r: JitRe
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
               Button(
                   onClick = { activity?.let { JitLink.cancel(it, r) } },
                   enabled = canAct,
@@ -445,8 +537,9 @@ private fun ReviewDetail(modifier: Modifier, s: JitState, vpn: VpnInfo, r: JitRe
                 Text("Cancel request")
               }
             }
-            if (r.stale) {
-              OutlinedButton(onClick = { JitLink.open(r.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            if (r.stale || expired) {
+              OutlinedButton(onClick = { JitLink.open(r.id) }, enabled = !s.busy && !s.submitting,
+                  modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Refresh")
               }
             }

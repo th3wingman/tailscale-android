@@ -8,6 +8,11 @@ plugins {
   alias(libs.plugins.ktfmt)
 }
 
+val compactPreview = providers.gradleProperty("compactPreview").orNull == "true"
+val appId = if (compactPreview) "com.th3wingman.tailscale.preview" else "com.tailscale.ipn"
+val appLabelValue = if (compactPreview) "Tailscale Preview" else "Tailscale"
+val deepLinkSchemeValue = if (compactPreview) "tailscale-preview" else "tailscale"
+
 repositories {
   google()
   mavenCentral()
@@ -23,9 +28,22 @@ android {
     minSdk = 26
     targetSdk = providers.gradleProperty("androidApiLevel").get().toInt()
 
+    applicationId = appId
+    // Match the preview's ARM64-only Go library, including native AndroidX dependencies.
+    if (compactPreview) ndk { abiFilters += "arm64-v8a" }
     versionCode = computeVersionCode()
-    versionName = getVersionProperty("VERSION_LONG")
+    versionName = getVersionProperty("VERSION_LONG") + if (compactPreview) "-preview.1" else ""
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    manifestPlaceholders["deepLinkScheme"] = deepLinkSchemeValue
+
+    buildConfigField("boolean", "COMPACT_PREVIEW", compactPreview.toString())
+    buildConfigField("String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\"")
+
+    resValue("string", "app_name", appLabelValue)
+    resValue("string", "shortcut_target_package", appId)
+    resValue("string", "shortcut_connect_vpn_action", "$appId.CONNECT_VPN")
+    resValue("string", "shortcut_disconnect_vpn_action", "$appId.DISCONNECT_VPN")
 
     buildConfigField(
         "boolean",
@@ -44,6 +62,7 @@ android {
   buildFeatures {
     buildConfig = true
     compose = true
+    resValues = true
   }
 
   flavorDimensions += "version"
@@ -103,6 +122,7 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.coil.network.okhttp)
   implementation(libs.zxing.core)
+  implementation("com.squareup.okhttp3:okhttp:4.12.0")
   implementation(libs.vico.compose)
   implementation(libs.vico.composeM3)
 

@@ -14,13 +14,25 @@
     <string name="empty" translatable="false"> </string>
     <string name="template" translatable="false">%s</string>
     <string name="selected">Selected</string>
+    <string name="online">Online</string>
     <string name="offline">Offline</string>
+    <string name="active">Active</string>
     <string name="ok">OK</string>
     <string name="_continue">Continue</string>
     <string name="warning">Warning</string>
     <string name="search">Search</string>
     <string name="search_ellipsis">Search...</string>
     <string name="dismiss">Dismiss</string>
+    <string name="machines">Machines</string>
+    <string name="name">Name</string>
+    <string name="address">Address</string>
+    <string name="status">Status</string>
+    <string name="protocol">Protocol</string>
+    <string name="port">Port</string>
+    <string name="profile_settings">Profile &amp; settings</string>
+    <string name="open_navigation">Open navigation</string>
+    <string name="expand_navigation">Expand navigation</string>
+    <string name="collapse_navigation">Collapse navigation</string>
     <string name="no_results">No results</string>
     <string name="back">Back</string>
     <string name="clear_search">Clear search</string>
@@ -30,8 +42,6 @@
     <string name="cancel">Cancel</string>
 
     <!-- Strings for the about screen -->
-    <string name="app_name" translatable="false">Tailscale</string>
-    <string name="tile_name" translatable="false">Tailscale</string>
     <string name="version">Version</string>
     <string name="about_view_header">About Tailscale</string>
     <string name="about_view_title">Tailscale for Android</string>
@@ -56,9 +66,11 @@
     <string name="bug_report">Bug report</string>
     <string name="use_ts_dns">Use Tailscale DNS</string>
     <string name="internal_debug_options">Internal debug options</string>
+    <string name="preview_build_notice">Unofficial experimental fork. This preview build installs alongside the official Tailscale app.</string>
 
     <!-- Strings for the main screen -->
     <string name="exit_node">EXIT NODE</string>
+    <string name="exit_nodes">Exit nodes</string>
     <string name="exit_node_offline">EXIT NODE OFFLINE</string>
     <string name="running_exit_node">Running on this device</string>
     <string name="exit_node_offline_mdm_orgname">The exit node selected by %1$s is currently offline. Internet traffic is blocked. Contact a network administrator for help.</string>
@@ -82,11 +94,38 @@
     <string name="disable">Disable</string>
     <string name="enable">Enable</string>
     <string name="stop">Stop</string>
+    <string name="stop_using_exit_node">Stop using exit node</string>
+    <string name="use_exit_node">Use exit node</string>
+    <string name="switch_exit_node">Switch exit node</string>
+    <string name="no_machines">No machines</string>
+    <string name="no_services">No services</string>
 
     <!-- Strings for peer details -->
     <string name="os">OS</string>
+    <string name="location">Location</string>
     <string name="key_expiry">Key expiry</string>
-    <string name="tailscale_addresses">Tailscale addresses</string>
+    <string name="ipv4">IPv4</string>
+    <string name="ipv6">IPv6</string>
+    <string name="received">Received</string>
+    <string name="sent">Sent</string>
+    <string name="latency">Latency</string>
+    <string name="last_handshake">Last handshake</string>
+    <string name="last_packet_sent">Last packet sent</string>
+    <string name="refresh_peer_info">Refresh peer info</string>
+    <string name="test">Test</string>
+    <string name="test_to_measure">Test to measure</string>
+    <string name="peer_test_progress">Testing %1$d/%2$d</string>
+    <string name="peer_test_testing">Testing…</string>
+    <string name="peer_test_summary">%1$s / %2$s / %3$s</string>
+    <string name="peer_test_min_mean_max">min / mean / max</string>
+    <string name="peer_test_sample_count">Samples: %1$d</string>
+    <string name="peer_test_variation">Variation %1$s</string>
+    <string name="peer_test_failed_count">Failed: %1$d</string>
+    <string name="peer_test_no_replies_yet">No replies yet</string>
+    <string name="peer_test_no_replies">No replies</string>
+    <string name="peer_test_retry">Test again to retry</string>
+    <string name="unavailable">Unavailable</string>
+    <string name="unavailable_refresh_to_retry">Unavailable. Refresh to retry.</string>
 
     <!-- Strings for MDM settings -->
     <string name="current_mdm_settings">Current MDM settings</string>
@@ -407,6 +446,16 @@
     <string name="copy_magic_dns_address">Copy MagicDNS hostname</string>
     <string name="copy_ipv4_address">Copy IPv4</string>
     <string name="copy_ipv6_address">Copy IPv6</string>
+
+    <!-- Strings for services and sidebar workspace -->
+
+    <!-- Strings for Tailscale Services -->
+    <string name="services">Services</string>
+    <string name="open_in_browser">Open in browser</string>
+    <string name="copy_service_ip_address">Copy IP address</string>
+    <string name="open_ssh_session">Open SSH session</string>
+    <string name="ssh_user_name">User name</string>
+    <string name="no_app_to_open_link">No installed app can open %1$s:// links</string>
     <!-- App shortcuts (launcher long-press, Tasker, Samsung Modes &amp; Routines) -->
     <string name="shortcut_connect_short">Connect</string>
     <string name="shortcut_connect_long">Connect to Tailscale</string>

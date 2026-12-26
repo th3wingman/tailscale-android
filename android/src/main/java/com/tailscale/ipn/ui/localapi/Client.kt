@@ -12,16 +12,21 @@ import com.tailscale.ipn.ui.model.FavoritesRequest
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.model.IpnLocal
 import com.tailscale.ipn.ui.model.IpnState
+import com.tailscale.ipn.ui.model.ServiceDetails
 import com.tailscale.ipn.ui.model.StableNodeID
 import com.tailscale.ipn.ui.model.Tailcfg
 import com.tailscale.ipn.ui.util.InputStreamAdapter
 import com.tailscale.ipn.util.TSLog
 import java.nio.charset.Charset
+import kotlin.coroutines.resume
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -53,6 +58,7 @@ private object Endpoint {
   const val TAILFS_SERVER_ADDRESS = "tailfs/fileserver-address"
   const val ENABLE_EXIT_NODE = "set-use-exit-node-enabled"
   const val FAVORITES = "pins"
+  const val SERVICES = "services"
 }
 
 typealias StatusResponseHandler = (Result<IpnState.Status>) -> Unit
@@ -133,7 +139,11 @@ class Client(
       profile: IpnLocal.LoginProfile,
       responseHandler: (Result<String>) -> Unit = {},
   ) {
-    return delete(Endpoint.PROFILES + profile.ID, responseHandler = responseHandler)
+    val id = profile.ID
+    return delete<String>(Endpoint.PROFILES + id, responseHandler = { result ->
+      result.onSuccess { com.tailscale.ipn.jit.JitLink.profileRemoved(id) }
+      responseHandler(result)
+    })
   }
 
   fun switchProfile(
@@ -175,8 +185,9 @@ class Client(
     try {
       parts.addAll(
           files.map { file ->
+            val uri = file.uri ?: throw Exception("No URI for ${file.Name}")
             val stream =
-                context.contentResolver.openInputStream(file.uri)
+                context.contentResolver.openInputStream(uri)
                     ?: throw Exception("Error opening file stream")
 
             val part = FilePart()
@@ -209,6 +220,13 @@ class Client(
   fun setFavorites(favorites: FavoritesRequest, responseHandler: (Result<Favorites>) -> Unit) {
     val body = Json.encodeToString(favorites).toByteArray()
     return post(Endpoint.FAVORITES, body, responseHandler = responseHandler)
+  }
+
+  // Services
+
+  // Tailscale Services this node can access, keyed by service name (e.g. "svc:grafana").
+  fun services(responseHandler: (Result<Map<String, ServiceDetails>>) -> Unit) {
+    get(Endpoint.SERVICES, responseHandler = responseHandler)
   }
 
   private inline fun <reified T> get(
@@ -407,3 +425,33 @@ class FileParts(private val parts: List<FilePart>) : libtailscale.FileParts {
     return parts.size
   }
 }
+
+suspend fun Client.awaitStatus(): Result<IpnState.Status> =
+    try {
+      withTimeout(5_000) {
+        suspendCancellableCoroutine { continuation ->
+          status { result ->
+            if (continuation.isActive) {
+              continuation.resume(result)
+            }
+          }
+        }
+      }
+    } catch (e: TimeoutCancellationException) {
+      Result.failure(e)
+    }
+
+suspend fun Client.awaitPing(peer: Tailcfg.Node): Result<IpnState.PingResult> =
+    try {
+      withTimeout(3_000) {
+        suspendCancellableCoroutine { continuation ->
+          ping(peer) { result ->
+            if (continuation.isActive) {
+              continuation.resume(result)
+            }
+          }
+        }
+      }
+    } catch (e: TimeoutCancellationException) {
+      Result.failure(e)
+    }

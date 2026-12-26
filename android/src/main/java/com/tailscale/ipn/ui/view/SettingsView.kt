@@ -32,12 +32,12 @@ import com.tailscale.ipn.R
 import com.tailscale.ipn.mdm.AlwaysNeverUserDecides
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.mdm.ShowHide
-import com.tailscale.ipn.ui.Links
 import com.tailscale.ipn.ui.components.Header
 import com.tailscale.ipn.ui.components.ListItemSwitch
 import com.tailscale.ipn.ui.components.ListItemText
 import com.tailscale.ipn.ui.dataSource.SettingsDataSource
 import com.tailscale.ipn.ui.model.IpnLocal
+import com.tailscale.ipn.ui.navigation.Links
 import com.tailscale.ipn.ui.theme.AppTheme
 import com.tailscale.ipn.ui.theme.link
 import com.tailscale.ipn.ui.util.AndroidTVUtil.isAndroidTV
@@ -89,6 +89,7 @@ fun SettingsView(
               isClientRemoteLoggingEnabled = isClientRemoteLoggingEnabled,
               isMDMConfigured = MDMSettings.isMDMConfigured,
               isDebugBuild = BuildConfig.DEBUG,
+              isCompactPreview = BuildConfig.COMPACT_PREVIEW,
               appVersion = AppVersion.Short(),
           ),
       nav = settingsNav,
@@ -157,6 +158,7 @@ private data class SettingsUIState(
     val isClientRemoteLoggingEnabled: Boolean,
     val isMDMConfigured: Boolean,
     val isDebugBuild: Boolean,
+    val isCompactPreview: Boolean,
     val appVersion: String,
 )
 
@@ -191,6 +193,11 @@ private fun SettingsScreen(
       if (state.isAdmin && !isTv) {
         Lists.ItemDivider()
         AdminTextView(openAdmin)
+      }
+
+      if (state.isCompactPreview) {
+        Lists.SectionDivider()
+        Lists.InfoItem(stringResource(R.string.preview_build_notice))
       }
 
       Lists.SectionDivider()
@@ -298,6 +305,7 @@ private fun SettingsPreview() {
                 isClientRemoteLoggingEnabled = true,
                 isMDMConfigured = true,
                 isDebugBuild = true,
+                isCompactPreview = true,
                 appVersion = "1.104.0",
             ),
         nav =

@@ -75,14 +75,41 @@ internal class Session(
 ) {
   fun persisted(): String = Json { encodeDefaults = true }.encodeToString(this)
 
-  val client by lazy {
+  @kotlinx.serialization.Transient
+  private val transport = lazy {
     privateOrigin(origin)
-    publicClient(auth.client_cert)
+    publicClient(auth.client_cert, auth.expires,
+        observed = { observation -> observer?.invoke(observation) },
+        failed = { category -> failureObserver?.invoke(category) })
+  }
+  @Volatile
+  @kotlinx.serialization.Transient
+  internal var observer: ((JitTransportObservation) -> Unit)? = null
+  @Volatile
+  @kotlinx.serialization.Transient
+  internal var failureObserver: ((String) -> Unit)? = null
+  @Volatile
+  @kotlinx.serialization.Transient
+  private var networkClient: OkHttpClient? = null
+  val client get() = networkClient ?: transport.value
+
+  fun networkChanged() {
+    if (!transport.isInitialized()) return
+    val previous = client
+    // Never give new calls a connection from the old route, including one that
+    // was active during eviction. Preserve an in-flight signed decision.
+    networkClient = previous.freshNetworkPool()
   }
 
   fun close() {
+    // Closing an uninitialized/invalid session must never initialize its identity.
+    observer = null
+    failureObserver = null
+    if (!transport.isInitialized()) return
     client.dispatcher.cancelAll()
     client.connectionPool.evictAll()
+    transport.value.connectionPool.evictAll()
+    client.dispatcher.executorService.shutdown()
   }
 }
 
@@ -156,6 +183,7 @@ internal object JitApi {
 
   private suspend inline fun <reified T> exchange(
       client: OkHttpClient, builder: Request.Builder, body: Map<String, String>? = null,
+      maxBytes: Long = 2_097_152L,
   ): T = withContext(Dispatchers.IO) {
     if (body != null) {
       builder.post(Json.encodeToString(body).toRequestBody("application/json".toMediaType()))
@@ -163,7 +191,7 @@ internal object JitApi {
     client.newCall(builder.build()).execute().use { response ->
       if (response.code != 200) throw HttpFailure(response.code)
       val source = checkNotNull(response.body).source()
-      require(!source.request(2_097_153L))
+      require(!source.request(maxBytes + 1))
       Json.decodeFromString<T>(source.readUtf8())
     }
   }
@@ -173,19 +201,37 @@ internal object JitApi {
     code.validate()
     require(key != transport)
     val url = privateOrigin(code.origin) + "/mobile/v1/enroll"
-    val auth = exchange<Enrollment>(privateClient(), Request.Builder().url(url),
+    val auth = exchange<Enrollment>(privateClient(), Request.Builder().url(url)
+        .header("X-JIT-Renewal", "1"),
         mapOf("secret" to code.secret, "public_key" to key, "signature" to signature,
             "transport_key" to transport, "transport_signature" to proof))
     require(auth.instance == code.instance && auth.login == code.login)
-    require(auth.expires in (now() + 1)..(now() + 86430))
+    validateEnrollmentExpiry(auth.expires)
+    clientCertificate(auth.client_cert, auth.expires)
     signed(auth.enrollment, auth.token)
     return auth
+  }
+
+  suspend fun renew(s: Session): Renewal {
+    require(renewalDue(s.auth.expires))
+    // Same public origin, mTLS identity and bearer as decisions; never retry via enrollment.
+    return exchange(s.client, s.request("/mobile/v1/renew"), emptyMap())
   }
 
   suspend fun list(s: Session): Pending {
     val inbox = exchange<Inbox>(s.client, s.request("/mobile/v1/requests")
         .header("X-JIT-Notification-Policy", "1"))
     return Pending(inbox.requests.map { it.display(s) }, inbox.notifications_paused)
+  }
+
+  suspend fun history(s: Session): JitHistoryResponse =
+      exchange<JitHistoryResponse>(s.client, s.request("/mobile/v1/history")
+          .header("X-JIT-History-Context", "1"), maxBytes = 1_048_576L)
+          .checked()
+
+  // Read-only authenticated GET. Do not enroll, renew, sign, or submit a decision.
+  suspend fun testConnection(s: Session) {
+    list(s)
   }
 
   suspend fun detail(s: Session, id: String): Pair<JitReview, List<Challenge>> {

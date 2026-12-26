@@ -8,7 +8,9 @@ import android.app.Application
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.tailscale.ipn.ui.localapi.Client
@@ -23,6 +25,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -57,42 +60,218 @@ object JitLink {
   private var operation: Job? = null
   private var detailJob: Job? = null
   private val syncLock = Mutex()
+  private val renewalLock = Mutex()
+  private var storedSession: String? = null
+  private var restorationFailed = false
+  private var generation = 0L
+  private var lastRenewalNotice: String? = null
   private var notified = emptySet<String>()
+  private var testJob: Job? = null
+  private var networkJob: Job? = null
+  private var lastNetwork: Network? = null
+  private val networkRevision = MutableStateFlow(0L)
+  internal val networkChanges = networkRevision.asStateFlow()
+  private val refreshes = JitRefreshQueue(scope,
+      { running -> ui.value = ui.value.copy(refreshing = running) },
+      { session?.let { sync(it) } })
+  private val historyRefreshes = JitRefreshQueue(scope,
+      { running -> ui.value = ui.value.copy(historyLoading = running) },
+      { session?.let { fetchHistory(it) } })
+  private val historyGuard = JitHistoryGuard(scope,
+      { reason ->
+        historyRefreshes.cancel()
+        ui.value = ui.value.withoutHistory().copy(historyError = reason)
+      },
+      { refreshHistory() })
+
+  private fun cancelReads() {
+    historyGuard.invalidate(null)
+    refreshes.cancel()
+    testJob?.cancel()
+    testJob = null
+  }
+
+  private fun networkDiagnostics(): JitDiagnostics = JitDiagnostics(
+      network = ui.value.diagnostics.network, vpn = ui.value.diagnostics.vpn)
+
+  private fun invalidateHistory(s: Session, expected: Long? = null, reason: String = HISTORY_UNVERIFIED) {
+    if (session !== s || (expected != null && historyGuard.generation != expected)) return
+    historyGuard.invalidate(reason)
+  }
+
+  internal fun authenticationRejected(s: Session) {
+    if (session !== s) return
+    invalidateHistory(s)
+    record(JitDiagnosticEvent.SYNC_FAILED, "Authentication rejected")
+  }
+
+  private fun bindObservations(s: Session) {
+    s.observer = { observation ->
+      scope.launch {
+        if (session === s) ui.value = ui.value.copy(diagnostics = ui.value.diagnostics.observed(observation))
+      }
+    }
+    s.failureObserver = { category ->
+      scope.launch {
+        if (session === s && category in jitDiagnosticErrors) {
+          record(JitDiagnosticEvent.TRANSPORT_FAILED, category)
+        }
+      }
+    }
+  }
+
+  private fun record(event: JitDiagnosticEvent, error: String? = ui.value.diagnostics.lastError) {
+    ui.value = ui.value.copy(diagnostics = ui.value.diagnostics.record(event).copy(lastError = error))
+  }
+
+  private fun observeNetwork() {
+    val manager = app.getSystemService(ConnectivityManager::class.java) ?: return
+    fun update() {
+      scope.launch {
+        val active = runCatching { manager.activeNetwork }.getOrNull()
+        val caps = runCatching { manager.getNetworkCapabilities(active) }.getOrNull()
+        val vpn = caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val name = when {
+          active == null -> "Unavailable"
+          caps == null -> "Unknown"
+          caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+          caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
+          caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+          vpn -> "VPN"
+          else -> "Other"
+        }
+        val previous = ui.value.diagnostics
+        if (active == lastNetwork && previous.network == name && previous.vpn == vpn) return@launch
+        lastNetwork = active
+        ui.value = ui.value.copy(diagnostics = previous.copy(network = name, vpn = vpn))
+        record(JitDiagnosticEvent.NETWORK_CHANGED)
+        session?.let { invalidateHistory(it) }
+        // Debounce capability/route bursts. No reconnect on validation-only callbacks.
+        networkJob?.cancel()
+        networkJob = scope.launch {
+          delay(1000)
+          session?.let { current ->
+            withContext(Dispatchers.IO) { current.networkChanged() }
+            if (session !== current) return@launch
+            networkRevision.value++
+            refresh()
+          }
+        }
+      }
+    }
+    update()
+    try {
+      manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = update()
+        override fun onLost(network: Network) = update()
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = update()
+      })
+    } catch (_: RuntimeException) {
+      record(JitDiagnosticEvent.NETWORK_UNKNOWN)
+    }
+  }
+
+  // KTX edit(commit = true) discards the result. A session must not be
+  // activated until the encrypted preferences write has succeeded.
+  private inline fun commitPrefs(change: SharedPreferences.Editor.() -> Unit): Boolean {
+    val editor = prefs.edit()
+    editor.change()
+    return editor.commit()
+  }
 
   internal fun initialize(application: Application) {
     app = application
+    observeNetwork()
     scope.launch {
       try {
-        val restored = withContext(Dispatchers.IO) {
-          val master = MasterKey.Builder(app).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-          prefs = EncryptedSharedPreferences.create(app, "jit_mobile", master,
-              EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-              EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
-          prefs.getString("session", null)?.let(::restoreSession)
-        }
-        if (restored != null) {
-          ui.value = JitState(profileId = restored.profile, account = restored.auth.login,
-              authPolicy = restored.authPolicy, busy = true)
-          if (restored.auth.expires <= now()) {
-            reset("Pairing expired. Pair again.")
-          } else if (matches(restored.profile, restored.auth.login, restored.origin)) {
-            withContext(Dispatchers.IO) { restored.client }
-            activate(restored, prefs.getBoolean("enabled", false))
-          } else {
-            reset("The paired profile is unavailable. Pair again.")
-          }
-        }
+        restoreStored()
       } catch (_: MissingIdentity) {
         reset("Device certificate or key missing. Pair again on the matching tailnet.")
       } catch (_: Exception) {
         // Keystore, local profile service, or certificate clock errors may be
         // transient. Stay offline without destroying the encrypted enrollment.
-        ui.value = ui.value.copy(message = "Could not restore approvals. Check device time and restart to retry.")
+        restorationFailed = true
+        ui.value = ui.value.copy(message = "Could not restore approvals. Check device time and retry.")
       } finally {
         ui.value = ui.value.copy(busy = false)
         ready.complete(Unit)
       }
     }
+  }
+
+  private suspend fun restoreStored() {
+    val expectedGeneration = generation
+    val saved = withContext(Dispatchers.IO) {
+      if (!::prefs.isInitialized) {
+        val master = MasterKey.Builder(app).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+        prefs = EncryptedSharedPreferences.create(app, "jit_mobile", master,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM)
+      }
+      prefs.getString("session", null)
+    }
+    if (generation != expectedGeneration) return
+    if (saved == null) {
+      restorationFailed = false
+      return
+    }
+    val restored = restoreSession(saved)
+    ui.value = ui.value.copy(profileId = restored.profile, account = restored.auth.login,
+        origin = restored.origin, authPolicy = restored.authPolicy,
+        expiresAt = restored.auth.expires, renewalStatus = "Restoring paired profile…")
+    if (restored.auth.expires <= now()) {
+      reset("Pairing expired. Pair again.")
+      return
+    }
+    // Schedule even when the local profile service is temporarily unavailable on
+    // cold start. A definitive mismatch still ends the pairing, as on the base client.
+    scheduleRenewal(restored)
+    val matching: Result<Boolean> = try {
+      Result.success(matches(restored.profile, restored.auth.login, restored.origin))
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+    when (profileRestoreAction(matching, expectedGeneration, generation)) {
+      ProfileRestoreAction.IGNORE -> return
+      ProfileRestoreAction.RESET -> {
+        reset("The paired profile is unavailable. Pair again.")
+        return
+      }
+      ProfileRestoreAction.ACTIVATE -> Unit
+    }
+    try {
+      withContext(Dispatchers.IO) { restored.client }
+    } catch (e: CancellationException) {
+      restored.close()
+      throw e
+    } catch (e: Exception) {
+      if (generation != expectedGeneration) return
+      throw e
+    }
+    if (generation != expectedGeneration) {
+      restored.close()
+      return
+    }
+    storedSession = saved
+    restorationFailed = false
+    activate(restored, prefs.getBoolean("enabled", false))
+  }
+
+  private suspend fun retryRestore(): Boolean = try {
+    restoreStored()
+    !restorationFailed
+  } catch (_: MissingIdentity) {
+    reset("Device certificate or key missing. Pair again on the matching tailnet.")
+    true
+  } catch (e: CancellationException) {
+    throw e
+  } catch (_: Exception) {
+    restorationFailed = true
+    ui.value = ui.value.copy(renewalStatus = "Paired profile unavailable. Will retry without deleting the pairing.")
+    notifyRenewalFailure()
+    false
   }
 
   private suspend fun matches(id: String, login: String, origin: String): Boolean {
@@ -145,14 +324,126 @@ object JitLink {
   }
 
   private fun activate(s: Session, enabled: Boolean) {
+    cancelReads()
     session = s
+    bindObservations(s)
     pairing = null
+    generation++
     ui.value = JitState(profileId = s.profile, account = s.auth.login, origin = s.origin,
-        authPolicy = s.authPolicy, enabled = enabled)
+        authPolicy = s.authPolicy, enabled = enabled, expiresAt = s.auth.expires,
+        renewalStatus = "Automatic renewal scheduled.", sessionGeneration = generation,
+        diagnostics = networkDiagnostics())
+    scheduleExpiry(s)
+    scheduleRenewal(s)
+  }
+
+  private fun scheduleExpiry(s: Session) {
     expiry?.cancel()
     expiry = scope.launch {
-      delay(((s.auth.expires - now()) * 1000).coerceAtLeast(1L))
+      // Recheck wall time periodically (including after a device clock change).
+      while (session === s && s.auth.expires > now()) {
+        delay(((s.auth.expires - now()) * 1000).coerceIn(1L, 3_600_000L))
+      }
       expired(s)
+    }
+  }
+
+  private fun scheduleRenewal(s: Session, replace: Boolean = false) {
+    if (runCatching { JitRenewalWork.schedule(app, s, replace) }.isFailure) {
+      ui.value = ui.value.copy(renewalStatus = "Could not schedule renewal. Open the app to retry.")
+      notifyRenewalFailure(s)
+    }
+  }
+
+  private fun notifyRenewalFailure(s: Session? = session, status: Int? = null) {
+    if (status == 409) return
+    val current = s ?: runCatching {
+      if (::prefs.isInitialized) prefs.getString("session", null)?.let(::restoreSession) else null
+    }.getOrNull()
+    // Storage itself may be unavailable. In that case warn once in this process
+    // without overwriting the persisted notice for the paired certificate.
+    val id = current?.renewalId ?: "unknown"
+    val saved = lastRenewalNotice?.takeIf { it.startsWith("$id:") } ?: runCatching {
+      if (current != null && ::prefs.isInitialized) prefs.getString("renewal_notice", null) else null
+    }.getOrNull()
+    val next = nextRenewalNotice(current?.auth?.expires, renewalNoticePhase(saved, id), status)
+    if (next == RenewalNotice.NONE) return
+    // Remember before posting, so dismissing the notice doesn't re-alert on every
+    // retry. Persist the public fingerprint/phase to retain this across restarts.
+    lastRenewalNotice = "$id:${next.name}"
+    if (current != null && ::prefs.isInitialized) runCatching {
+      commitPrefs { putString("renewal_notice", lastRenewalNotice) }
+    }
+    Alerts.renewalFailure(app)
+  }
+
+  internal suspend fun renew(expectedId: String): RenewalResult {
+    ready.await()
+    return renewalLock.withLock {
+      if (session == null && restorationFailed && !retryRestore()) {
+        return@withLock RenewalResult.RETRY
+      }
+      val s = session ?: return@withLock RenewalResult.COMPLETE
+      if (s.renewalId != expectedId) return@withLock RenewalResult.COMPLETE
+      if (s.auth.expires <= now()) {
+        expired(s)
+        return@withLock RenewalResult.COMPLETE
+      }
+      if (!renewalDue(s.auth.expires)) {
+        // Work may run early after a wall-clock correction. Do not drop the timer.
+        scheduleRenewal(s, replace = true)
+        return@withLock RenewalResult.COMPLETE
+      }
+      ui.value = ui.value.copy(renewalStatus = "Renewing pairing…")
+      var candidate: Session? = null
+      try {
+        val result = JitApi.renew(s)
+        val replacement = withContext(Dispatchers.IO) {
+          renewedSession(s, result).also { candidate = it; it.client }
+        }
+        // Never cancel a security prompt, in-flight decision, or detail fetch for
+        // a background rotation. A retry with the previous leaf is idempotent.
+        checkNotNull(withTimeoutOrNull(60_000) { ui.first { !it.busy } })
+        if (session !== s) return@withLock RenewalResult.COMPLETE
+        check(s.auth.expires > now())
+        val expected = checkNotNull(storedSession)
+        val record = replacement.persisted()
+        check(commitMatchingSession(expected, record,
+            { prefs.getString("session", null) },
+            { value -> commitPrefs { putString("session", value) } }))
+        // No suspension between durable compare-and-commit and activation. Local
+        // deletion and all other session transitions are serialized on Main.
+        storedSession = record
+        cancelReads()
+        session = replacement
+        bindObservations(replacement)
+        candidate = null
+        generation++
+        ui.value = ui.value.withRenewedSession(replacement, generation).withoutHistory()
+            .copy(diagnostics = networkDiagnostics())
+        refresh()
+        scheduleExpiry(replacement)
+        s.close()
+        Alerts.clearRenewalFailure(app)
+        scheduleRenewal(replacement)
+        runCatching { JitRenewalWork.retire(app, s) }
+        RenewalResult.COMPLETE
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        if (session !== s) return@withLock RenewalResult.COMPLETE
+        // All API/TLS/network/storage failures preserve the old enrollment. A
+        // 401/403 is NOT permission to re-enroll or weaken the decision policy.
+        val status = (e as? HttpFailure)?.status
+        if (status == 401 || status == 403) authenticationRejected(s)
+        else if (e is java.io.IOException && e !is HttpFailure) invalidateHistory(s)
+        ui.value = ui.value.renewalFailed(status)
+        // A clock-ahead 409 is not a genuine failure: retry quietly with backoff.
+        notifyRenewalFailure(s, status)
+        RenewalResult.RETRY
+      } finally {
+        candidate?.close()
+      }
     }
   }
 
@@ -161,18 +452,33 @@ object JitLink {
   }
 
   private fun reset(message: String?) {
+    cancelReads()
+    networkJob?.cancel()
+    generation++
+    storedSession = null
+    restorationFailed = false
+    lastRenewalNotice = null
+    runCatching { JitRenewalWork.cancel(app) }
+    Alerts.clearRenewalFailure(app)
     session?.close()
     session = null
     pairing = null
     operation?.cancel()
     detailJob?.cancel()
     expiry?.cancel()
-    ui.value = JitState(message = message)
+    ui.value = JitState(message = message, diagnostics = networkDiagnostics())
     app.stopService(Intent(app, JitService::class.java))
     notified = emptySet()
     Alerts.sync(app, emptyList(), emptySet())
-    if (::prefs.isInitialized) prefs.edit().remove("session").remove("enabled").apply()
-    runCatching { JitKeys.clear() }
+    val removed = runCatching {
+      ::prefs.isInitialized && commitPrefs {
+        remove("session").remove("enabled").remove("renewal_notice")
+      }
+    }.getOrDefault(false)
+    val keysRemoved = runCatching { JitKeys.clear() }.isSuccess
+    if (!removed && !keysRemoved) {
+      ui.value = ui.value.copy(message = "Could not confirm durable unpairing. Revoke this device in JIT settings before restarting.")
+    }
   }
 
   fun unpair() {
@@ -184,7 +490,7 @@ object JitLink {
   }
 
   fun pair(profileId: String, qr: String) {
-    if (ui.value.busy || session != null) return
+    if (ui.value.busy || session != null || restorationFailed) return
     cancelPair()
     try {
       require(::prefs.isInitialized && profileId.isNotBlank() && qr.length <= 4096)
@@ -243,9 +549,18 @@ object JitLink {
         val s = withContext(Dispatchers.IO) {
           Session(profile, code.origin, auth, code.authPolicy).also { it.client }
         }
-        if (pairing !== pending) return@launch
+        if (pairing !== pending) {
+          s.close()
+          return@launch
+        }
         stage = "saving the enrollment in secure storage"
-        prefs.edit().putString("session", s.persisted()).putBoolean("enabled", false).apply()
+        val record = s.persisted()
+        if (!commitPrefs { putString("session", record).putBoolean("enabled", false) }) {
+          commitPrefs { remove("session").remove("enabled") }
+          s.close()
+          throw java.io.IOException()
+        }
+        storedSession = record
         activate(s, false)
         refresh()
       } catch (e: CancellationException) {
@@ -277,7 +592,9 @@ object JitLink {
   internal fun onResume() {
     scope.launch {
       ready.await()
+      if (session == null && restorationFailed) renewalLock.withLock { retryRestore() }
       if (ui.value.enabled) setEnabled(true)
+      session?.let { scheduleRenewal(it) }
       // A decision on another device may have landed while the app was offline.
       refresh()
     }
@@ -303,10 +620,43 @@ object JitLink {
     prefs.edit().putBoolean("enabled", active).apply()
     ui.value = ui.value.copy(enabled = active, connected = active && ui.value.connected,
         message = if (enabled && active && ui.value.enabled) ui.value.message else message)
+        .let { if (active) it else it.withoutListenerError() }
   }
 
   internal fun connected(value: Boolean) {
-    ui.value = ui.value.copy(connected = value && ui.value.enabled)
+    val connected = value && ui.value.enabled
+    if (ui.value.connected == connected) return
+    ui.value = ui.value.copy(connected = connected)
+    record(if (connected) JitDiagnosticEvent.STREAM_CONNECTED else JitDiagnosticEvent.STREAM_DISCONNECTED)
+    Log.i("JitLink", if (connected) "Approval listener connected" else "Approval listener disconnected")
+  }
+
+  internal fun streamHint(s: Session) {
+    scope.launch {
+      if (session !== s) return@launch
+      ui.value = ui.value.copy(diagnostics = ui.value.diagnostics.copy(lastEventAt = now()))
+      record(JitDiagnosticEvent.CHANGE_HINT)
+    }
+  }
+
+  // Called on Main by the active listener, not by a delayed socket callback.
+  internal fun streamFailure(s: Session, category: String) {
+    if (session !== s || !ui.value.enabled || category !in jitDiagnosticErrors) return
+    record(JitDiagnosticEvent.TRANSPORT_FAILED, category)
+  }
+
+  internal fun streamDisconnected(s: Session) {
+    if (session !== s || !ui.value.enabled) return
+    invalidateHistory(s)
+    connected(false)
+    ui.value = ui.value.listenerUnavailable()
+  }
+
+  internal fun streamRetry(s: Session) {
+    if (session !== s) return
+    ui.value = ui.value.copy(diagnostics = ui.value.diagnostics.copy(
+        retries = (ui.value.diagnostics.retries + 1).coerceAtMost(9999)))
+    record(JitDiagnosticEvent.STREAM_RETRY, ui.value.diagnostics.lastError ?: "Listener unavailable")
   }
 
   internal suspend fun sync(s: Session): Boolean = syncLock.withLock {
@@ -315,9 +665,10 @@ object JitLink {
       val inbox = JitApi.list(s)
       if (session !== s) return@withLock false
       val previous = ui.value
-      val next = previous.withInbox(inbox)
+      val next = previous.inboxSynchronized(inbox, now())
       val obsolete = previous.openId?.takeIf { next.openId == null }
       ui.value = next
+      record(JitDiagnosticEvent.SYNC_OK)
       if (obsolete != null) cancelReviewWork()
       if (inbox.paused) {
         Alerts.sync(app, emptyList(), emptySet())
@@ -331,6 +682,7 @@ object JitLink {
         Alerts.sync(app, requests.filterNot { it.id == obsolete }, newIds)
         notified = ids
       }
+      if (historyGuard.visible) refreshHistory()
       true
     } catch (e: CancellationException) {
       throw e
@@ -341,7 +693,11 @@ object JitLink {
           val message = if (e is javax.net.ssl.SSLException)
               "Secure connection failed. Check the device in JIT settings; if revoked, unpair and pair again."
           else "Inbox unavailable. Refresh to retry."
+          val previousError = ui.value.syncError
           ui.value = ui.value.syncFailed(message)
+          invalidateHistory(s)
+          record(JitDiagnosticEvent.SYNC_FAILED, diagnosticFailure(e))
+          if (previousError == null) Log.w("JitLink", "Approval synchronization unavailable")
         }
       }
       false
@@ -349,9 +705,65 @@ object JitLink {
   }
 
   fun refresh() {
-    val s = session ?: return
-    scope.launch { sync(s) }
+    if (session != null) refreshes.request()
   }
+
+  fun historyVisible(visible: Boolean) = historyGuard.visibilityChanged(visible)
+
+  fun refreshHistory() {
+    if (historyGuard.visible && session != null) historyRefreshes.request()
+  }
+
+  private suspend fun fetchHistory(s: Session) {
+    val expected = historyGuard.generation
+    if (!historyGuard.current(expected) || session !== s) return
+    ui.value = ui.value.copy(historyError = null)
+    try {
+      val result = JitApi.history(s)
+      if (!historyGuard.current(expected) || session !== s) return
+      ui.value = ui.value.copy(history = result.requests, historyTruncated = result.truncated,
+          historyError = null)
+      record(JitDiagnosticEvent.HISTORY_OK)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      if (!historyGuard.current(expected) || session !== s) return
+      if (e is HttpFailure && e.status == 401) expired(s)
+      else {
+        invalidateHistory(s, expected, historyFailure((e as? HttpFailure)?.status))
+        record(JitDiagnosticEvent.HISTORY_FAILED, diagnosticFailure(e))
+      }
+    }
+  }
+
+  fun testConnection() {
+    val s = session ?: return
+    if (testJob?.isActive == true) return
+    ui.value = ui.value.copy(diagnostics = ui.value.diagnostics.copy(testing = true, testResult = null))
+    testJob = scope.launch {
+      try {
+        JitApi.testConnection(s)
+        if (session !== s) return@launch
+        ui.value = ui.value.copy(diagnostics = ui.value.diagnostics.copy(testResult = "Connection successful."))
+        record(JitDiagnosticEvent.TEST_OK)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        if (session !== s) return@launch
+        if (e is HttpFailure && e.status == 401) expired(s)
+        else {
+          invalidateHistory(s)
+          ui.value = ui.value.copy(diagnostics = ui.value.diagnostics.copy(
+              testResult = "Connection test failed. Refresh to retry."))
+          record(JitDiagnosticEvent.TEST_FAILED, diagnosticFailure(e))
+        }
+      } finally {
+        if (session === s) ui.value = ui.value.copy(diagnostics = ui.value.diagnostics.copy(testing = false))
+      }
+    }
+  }
+
+  fun exportDiagnostics(): String = diagnosticsText(ui.value)
 
   internal fun handleIntent(intent: Intent) {
     val id = intent.getStringExtra(REVIEW_ID) ?: return
@@ -386,6 +798,7 @@ object JitLink {
         if (!isActive || session !== s || ui.value.openId != id) return@launch
         if (e is HttpFailure && e.status == 401) expired(s)
         else {
+          invalidateHistory(s)
           ui.value = ui.value.withoutReview("Request unavailable. Refresh the inbox.")
           if (e is HttpFailure && e.status == 404) refresh()
         }
@@ -450,6 +863,7 @@ object JitLink {
         if (!isActive) return@launch
         if (e is HttpFailure && e.status == 401) expired(s)
         else if (session === s) {
+          invalidateHistory(s)
           val message = when ((e as? HttpFailure)?.status) {
             403 -> "Decision rejected. Check permissions or pair again."
             404, 409 -> "Request changed, expired or already handled. Refresh to review."

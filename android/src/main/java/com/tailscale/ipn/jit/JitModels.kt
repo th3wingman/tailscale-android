@@ -32,6 +32,18 @@ data class JitState(
     val pairPreview: String? = null,
     val openId: String? = null,
     val submitting: Boolean = false,
+    val expiresAt: Long? = null,
+    val renewalStatus: String? = null,
+    val history: List<JitHistoryEntry> = emptyList(),
+    val historyTruncated: Boolean = false,
+    val historyError: String? = null,
+    val historyLoading: Boolean = false,
+    val refreshing: Boolean = false,
+    val syncError: String? = null,
+    val lastSyncAt: Long? = null,
+    val diagnostics: JitDiagnostics = JitDiagnostics(),
+    // Listener restarts on transport rotation even when notifications stay enabled.
+    internal val sessionGeneration: Long = 0,
 ) {
   // A requester may see a pending row solely to withdraw it. That is not
   // an approval task and must not create a badge or a request notification.
@@ -39,6 +51,49 @@ data class JitState(
     get() = pending.filter { !it.stale && (it.canApprove || it.canDecline) }
   val approvalCount: Int get() = approvalRows.size
 }
+
+@Serializable
+data class JitHistoryEntry(
+    val id: String,
+    val workflow: String,
+    val requester: String,
+    val status: String,
+    val actor: String,
+    val at: Long,
+    val duration: String,
+    val expires: Long,
+    val access: String,
+    val context: JitHistoryContext? = null,
+)
+
+@Serializable
+data class JitHistoryContext(val reason: String, val notes: List<JitHistoryNote> = emptyList()) {
+  override fun toString() = "JitHistoryContext(redacted)"
+}
+
+@Serializable
+data class JitHistoryNote(val actor: String, val text: String, val declined: Boolean) {
+  override fun toString() = "JitHistoryNote(redacted)"
+}
+
+data class JitDiagnostics(
+    val network: String = "Unknown",
+    val vpn: Boolean = false,
+    val transport: String = "Unknown",
+    val host: String = "Unknown",
+    val address: String = "Unknown",
+    val port: Int = 0,
+    val tls: String = "Unknown",
+    val lastEventAt: Long? = null,
+    val retries: Int = 0,
+    val lastError: String? = null,
+    val testing: Boolean = false,
+    val testResult: String? = null,
+    val logs: List<String> = emptyList(),
+)
+
+internal fun JitState.withoutHistory() = copy(
+    history = emptyList(), historyTruncated = false, historyError = null, historyLoading = false)
 
 data class JitReview(
     val id: String = "",
@@ -59,6 +114,18 @@ data class JitReview(
     val version: String = "",
     val canCancel: Boolean = false,
 )
+
+// Rotation changes transport metadata, never the terms, permissions or security UI.
+internal fun JitState.withRenewedSession(s: Session, generation: Long) = copy(
+    expiresAt = s.auth.expires, renewalStatus = "Pairing renewed automatically.",
+    connected = false, sessionGeneration = generation)
+
+internal fun JitState.renewalFailed(status: Int?) = copy(
+    renewalStatus = when (status) {
+      409 -> "Server renewal is not due yet. Will retry automatically."
+      404 -> "Server renewal unavailable. Will retry before pairing expires."
+      else -> "Pairing renewal failed. Will retry while the pairing is valid."
+    })
 
 internal const val REQUEST_CHANGED = "This request changed or is no longer in your inbox."
 
@@ -92,7 +159,21 @@ internal fun JitState.withInbox(inbox: Pending): JitState {
 internal fun JitState.syncFailed(reason: String) = copy(
     pending = pending.map { it.copy(stale = true) },
     review = if (busy) review else review?.copy(stale = true),
-    message = message ?: reason)
+    syncError = reason,
+    message = if (message == null || message == syncError) reason else message)
+
+internal fun JitState.inboxSynchronized(inbox: Pending, at: Long): JitState {
+  val next = withInbox(inbox)
+  return next.copy(lastSyncAt = at, syncError = null,
+      message = next.message.takeUnless { syncError != null && it == syncError })
+}
+
+internal fun JitState.listenerUnavailable(): JitState =
+    if (enabled) syncFailed(STREAM_UNAVAILABLE) else this
+
+internal fun JitState.withoutListenerError(): JitState =
+    if (syncError == STREAM_UNAVAILABLE) copy(syncError = null,
+        message = message.takeUnless { it == STREAM_UNAVAILABLE }) else this
 
 internal fun JitState.withDetail(detail: JitReview): JitState {
   if (openId != detail.id || review != null) return this
